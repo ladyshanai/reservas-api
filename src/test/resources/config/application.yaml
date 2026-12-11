@@ -1,0 +1,5 @@
+# Solo para tests: se suma a la configuración principal.
+# Las fotos de los tests van a target/ y nunca a la carpeta real de fotos.
+app:
+  storage:
+    photos-dir: target/test-photos

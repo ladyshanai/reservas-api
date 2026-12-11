@@ -1,0 +1,93 @@
+package com.reservas.api.common.security;
+
+import java.util.List;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.servlet.HandlerExceptionResolver;
+
+import com.reservas.api.common.tenant.TenantContext;
+
+/** API security: cookie session, CSRF for SPA, restricted CORS and role rules. */
+@Configuration(proxyBeanMethods = false)
+public class SecurityConfig {
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                            SecurityContextRepository contextRepository,
+                                            CookieCsrfTokenRepository csrfRepository,
+                                            TenantContext tenantContext,
+                                            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver)
+            throws Exception {
+        http
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers(HttpMethod.POST, "/api/v1/sessions", "/api/v1/users").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/csrf-token", "/api/v1/public/**").permitAll()
+                .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                .requestMatchers("/api/**").authenticated()
+                .anyRequest().denyAll())
+            .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfRepository))
+            .cors(cors -> { })
+            .securityContext(ctx -> ctx.securityContextRepository(contextRepository))
+            .sessionManagement(session -> session.sessionFixation(fixation -> fixation.changeSessionId()))
+            .formLogin(form -> form.disable())
+            .httpBasic(basic -> basic.disable())
+            .logout(logout -> logout
+                .logoutRequestMatcher(PathPatternRequestMatcher.withDefaults()
+                        .matcher(HttpMethod.DELETE, "/api/v1/sessions/current"))
+                .logoutSuccessHandler((request, response, auth) -> response.setStatus(204))
+                .deleteCookies("JSESSIONID"))
+            // 401/403 go through GlobalExceptionHandler: same error format everywhere.
+            .exceptionHandling(errors -> errors
+                .authenticationEntryPoint((request, response, ex) -> resolver.resolveException(request, response, null, ex))
+                .accessDeniedHandler((request, response, ex) -> resolver.resolveException(request, response, null, ex)))
+            .addFilterAfter(new TenantFromSessionFilter(tenantContext), AnonymousAuthenticationFilter.class);
+        return http.build();
+    }
+
+    @Bean
+    SecurityContextRepository securityContextRepository() {
+        return new HttpSessionSecurityContextRepository();
+    }
+
+    @Bean
+    CookieCsrfTokenRepository csrfTokenRepository() {
+        CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        repository.setCookiePath("/");
+        repository.setCookieCustomizer(cookie -> cookie.secure(true).sameSite("Lax"));
+        return repository;
+    }
+
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        // BCrypt by default, with a {bcrypt} prefix so the algorithm can be migrated later.
+        return PasswordEncoderFactories.createDelegatingPasswordEncoder();
+    }
+
+    @Bean
+    CorsConfigurationSource corsConfigurationSource(@Value("${app.cors.origin}") String origin) {
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOrigins(List.of(origin));
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE"));
+        config.setAllowedHeaders(List.of("Content-Type", "X-XSRF-TOKEN"));
+        config.setAllowCredentials(true);
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", config);
+        return source;
+    }
+}

@@ -1,0 +1,24 @@
+# PostgreSQL para desarrollo local.
+# Las credenciales se leen del archivo .env (no se sube a git). Ver .env.example.
+services:
+  postgres:
+    image: postgres:17
+    container_name: reservas-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?Falta DB_NAME en .env}
+      POSTGRES_USER: ${DB_USER:?Falta DB_USER en .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en .env}
+    ports:
+      # Solo accesible desde tu propia máquina, no desde la red.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - reservas-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  reservas-pgdata:

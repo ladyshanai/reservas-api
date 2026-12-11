@@ -1,0 +1,161 @@
+package com.reservas.api.core.offering.service;
+
+import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.reservas.api.common.exception.ConflictException;
+import com.reservas.api.common.exception.NotFoundException;
+import com.reservas.api.core.booking.domain.Booking;
+import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.core.booking.repository.BookingRepository;
+import com.reservas.api.core.offering.domain.Offering;
+import com.reservas.api.core.offering.domain.OfferingSchedule;
+import com.reservas.api.core.offering.repository.OfferingRepository;
+import com.reservas.api.core.offering.repository.OfferingScheduleRepository;
+import com.reservas.api.core.slot.domain.Slot;
+import com.reservas.api.core.slot.domain.SlotStatus;
+import com.reservas.api.core.slot.repository.SlotRepository;
+import com.reservas.api.core.slot.service.SlotGenerationService;
+import com.reservas.api.core.slot.web.dto.AdminSlotResponse;
+
+/**
+ * Weekly rules (days, times, routes, capacity) edited by the company.
+ * Changes reach the future slots of the rule; past slots are never touched.
+ */
+@Service
+public class ScheduleAdminService {
+
+    private final OfferingScheduleRepository schedules;
+    private final OfferingRepository offerings;
+    private final SlotRepository slots;
+    private final BookingRepository bookings;
+    private final SlotGenerationService generation;
+    private final Clock clock;
+
+    public ScheduleAdminService(OfferingScheduleRepository schedules, OfferingRepository offerings,
+                                SlotRepository slots, BookingRepository bookings,
+                                SlotGenerationService generation, Clock clock) {
+        this.schedules = schedules;
+        this.offerings = offerings;
+        this.slots = slots;
+        this.bookings = bookings;
+        this.generation = generation;
+        this.clock = clock;
+    }
+
+    @Transactional(readOnly = true)
+    public List<OfferingSchedule> list(Long offeringId) {
+        offerings.getActiveById(offeringId);
+        return schedules.findByOfferingIdOrderByDayOfWeekAscDepartureTimeAsc(offeringId);
+    }
+
+    /** New rule. Its slots are created right away. */
+    @Transactional
+    public OfferingSchedule create(Long offeringId, DayOfWeek day, LocalTime time, String route, Integer capacity) {
+        Offering offering = offerings.getActiveById(offeringId);
+        OfferingSchedule rule = new OfferingSchedule(offering, day, time, route, capacity);
+        try {
+            schedules.saveAndFlush(rule);
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException("Ese horario ya existe para el servicio.");
+        }
+        generation.generateForCurrentCompany();
+        return rule;
+    }
+
+    /**
+     * Changes time, route and capacity of a rule and of its future slots.
+     * A lower capacity is rejected if any slot already sold more seats.
+     * If the time or route changes, the customers already booked are returned so Carlos can tell them.
+     */
+    @Transactional
+    public ScheduleChange update(Long scheduleId, LocalTime time, String route, Integer capacity) {
+        OfferingSchedule rule = find(scheduleId);
+        List<Slot> future = futureSlots(rule);
+        List<Slot> oversold = future.stream()
+                .filter(slot -> slot.getStatus() == SlotStatus.ACTIVE && capacity != null
+                        && slot.getBookedSeats() > capacity)
+                .toList();
+        if (!oversold.isEmpty()) {
+            throw new ConflictException("Hay salidas con más lugares vendidos que el cupo nuevo.",
+                    Map.of("slots", oversold.stream().map(AdminSlotResponse::from).toList()));
+        }
+        LocalTime oldTime = rule.getDepartureTime();
+        String oldRoute = rule.getRoute();
+        rule.update(time, route, capacity);
+        boolean moved = !Objects.equals(oldTime, rule.getDepartureTime()) || !Objects.equals(oldRoute, rule.getRoute());
+        for (Slot slot : future) {
+            slot.changeCapacity(rule.getCapacity());
+            if (moved) {
+                slot.reschedule(rule.getDepartureTime(), rule.getRoute());
+            }
+        }
+        try {
+            schedules.flush();
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException("Ya existe ese horario o una salida en ese horario.");
+        }
+        List<Booking> affected = moved ? activeBookings(future) : List.of();
+        return new ScheduleChange(rule, affected);
+    }
+
+    /**
+     * Deactivating deletes the future empty slots; slots with bookings stay and their bookings are returned.
+     * Activating creates the slots again.
+     */
+    @Transactional
+    public ScheduleChange setActive(Long scheduleId, boolean active) {
+        OfferingSchedule rule = find(scheduleId);
+        if (active) {
+            rule.activate();
+            schedules.flush();
+            generation.generateForCurrentCompany();
+            return new ScheduleChange(rule, List.of());
+        }
+        rule.deactivate();
+        List<Slot> kept = new ArrayList<>();
+        for (Slot slot : futureSlots(rule)) {
+            if (!bookings.existsBySlotId(slot.getId())) {
+                slots.delete(slot);
+            } else {
+                kept.add(slot);
+            }
+        }
+        return new ScheduleChange(rule, activeBookings(kept));
+    }
+
+    private OfferingSchedule find(Long scheduleId) {
+        return schedules.findById(scheduleId).orElseThrow(() -> new NotFoundException("El horario no existe."));
+    }
+
+    /** Slots of the rule that have not left yet, locked against concurrent bookings. */
+    private List<Slot> futureSlots(OfferingSchedule rule) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        return slots.findByScheduleFromForUpdate(rule.getId(), LocalDate.now(clock)).stream()
+                .filter(slot -> !slot.hasDeparted(now))
+                .toList();
+    }
+
+    private List<Booking> activeBookings(List<Slot> slotList) {
+        if (slotList.isEmpty()) {
+            return List.of();
+        }
+        return bookings.findBySlotIdInAndStatusInOrderById(slotList.stream().map(Slot::getId).toList(),
+                BookingStatus.active());
+    }
+
+    /** Result of a change: the rule as it is now and the bookings whose customers should be told. */
+    public record ScheduleChange(OfferingSchedule schedule, List<Booking> affectedBookings) {
+    }
+}

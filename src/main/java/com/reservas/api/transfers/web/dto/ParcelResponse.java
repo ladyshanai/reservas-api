@@ -1,0 +1,31 @@
+package com.reservas.api.transfers.web.dto;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+
+import com.reservas.api.core.booking.domain.Booking;
+import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.transfers.domain.Parcel;
+import com.reservas.api.transfers.domain.ParcelPhoto;
+import com.reservas.api.transfers.domain.ParcelSize;
+import com.reservas.api.transfers.domain.ParcelType;
+
+public record ParcelResponse(Long id, Long bookingId, BookingStatus status, ParcelType type, LocalDate date,
+                             LocalTime departureTime, String route, String originAddress,
+                             String destinationAddress, String description, ParcelSize size,
+                             boolean cashEnvelope, BigDecimal declaredAmount, String senderName,
+                             String senderPhone, String recipientName, String recipientPhone,
+                             BigDecimal quotedPrice, List<Long> photoIds) {
+
+    public static ParcelResponse from(Parcel parcel) {
+        Booking booking = parcel.getBooking();
+        return new ParcelResponse(parcel.getId(), booking.getId(), booking.getStatus(), parcel.getType(),
+                booking.getDate(), booking.getSlot().getDepartureTime(), booking.getSlot().getRoute(),
+                parcel.getOriginAddress(), parcel.getDestinationAddress(), parcel.getDescription(),
+                parcel.getSize(), parcel.isCashEnvelope(), parcel.getDeclaredAmount(), parcel.getSenderName(),
+                parcel.getSenderPhone(), parcel.getRecipientName(), parcel.getRecipientPhone(),
+                booking.getAppliedPrice(), parcel.getPhotos().stream().map(ParcelPhoto::getId).toList());
+    }
+}

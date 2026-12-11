@@ -1,0 +1,342 @@
+package com.reservas.api.core;
+
+import static com.reservas.api.support.AuthHelper.as;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import com.jayway.jsonpath.JsonPath;
+import com.reservas.api.TestcontainersConfiguration;
+import com.reservas.api.common.security.AuthenticatedUser;
+import com.reservas.api.core.offering.domain.Offering;
+import com.reservas.api.support.TestData;
+
+/** Carlos's panel: weekly rules, blocked days, slot cancellation and the day agenda. */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import({TestcontainersConfiguration.class, TestData.class})
+class AdminPanelTest {
+
+    private final MockMvc mvc;
+    private final TestData data;
+    private final Clock clock;
+
+    AdminPanelTest(MockMvc mvc, TestData data, Clock clock) {
+        this.mvc = mvc;
+        this.data = data;
+        this.clock = clock;
+    }
+
+    private Long companyId;
+    private Offering doorToDoor;
+    private AuthenticatedUser admin;
+    private AuthenticatedUser customer;
+    /** A day of next week, and its weekday as ISO number (1 = Monday). */
+    private LocalDate day;
+    private int weekday;
+
+    @BeforeEach
+    void setUp() {
+        companyId = data.newCompany();
+        doorToDoor = data.fixedPriceOffering(companyId);
+        data.parcelOffering(companyId, doorToDoor);
+        data.rate(companyId, doorToDoor, "15000.00", LocalDate.now(clock));
+        admin = data.admin(companyId);
+        customer = data.customer(companyId);
+        day = LocalDate.now(clock).plusDays(7);
+        weekday = day.getDayOfWeek().getValue();
+    }
+
+    // ------------------------------------------------------------------ weekly rules
+
+    @Test
+    void aNewRuleCreatesItsSlotsRightAway() throws Exception {
+        Long ruleId = createRule(weekday, "03:00", 4);
+
+        mvc.perform(get("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()).with(as(admin)))
+                .andExpect(jsonPath("$[0].id").value(ruleId))
+                .andExpect(jsonPath("$[0].dayOfWeek").value(weekday));
+        Long slotId = slotOn(day);
+        mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString()).with(as(admin)))
+                .andExpect(jsonPath("$.slots[0].slot.id").value(slotId));
+        send(post("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()), admin,
+                "{\"dayOfWeek\":%d,\"departureTime\":\"03:00\",\"route\":\"Rojas a Capital\",\"capacity\":4}"
+                        .formatted(weekday))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void capacityCannotGoBelowTheSeatsAlreadySold() throws Exception {
+        Long ruleId = createRule(weekday, "03:00", 4);
+        book(slotOn(day), 3);
+
+        updateRule(ruleId, "03:00", 2)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.slots[0].bookedSeats").value(3));
+        updateRule(ruleId, "03:00", 6)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.schedule.capacity").value(6))
+                .andExpect(jsonPath("$.affectedBookings.length()").value(0));
+        mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString()).with(as(admin)))
+                .andExpect(jsonPath("$.slots[0].slot.capacity").value(6))
+                .andExpect(jsonPath("$.slots[0].slot.bookedSeats").value(3));
+    }
+
+    @Test
+    void changingTheTimeMovesTheSlotsAndListsWhoToCall() throws Exception {
+        Long ruleId = createRule(weekday, "03:00", 4);
+        book(slotOn(day), 2);
+
+        updateRule(ruleId, "05:30", 4)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.affectedBookings.length()").value(1))
+                .andExpect(jsonPath("$.affectedBookings[0].departureTime").value("05:30:00"))
+                .andExpect(jsonPath("$.affectedBookings[0].customerPhone").exists());
+        mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString()).with(as(admin)))
+                .andExpect(jsonPath("$.slots[0].slot.departureTime").value("05:30:00"));
+    }
+
+    @Test
+    void deactivatingKeepsBookedSlotsAndReactivatingRestoresTheRest() throws Exception {
+        Long ruleId = createRule(weekday, "03:00", 4);
+        Long bookedSlot = slotOn(day);
+        book(bookedSlot, 1);
+        LocalDate weekAfter = day.plusDays(7);
+        slotOn(weekAfter);
+
+        setRuleActive(ruleId, false)
+                .andExpect(jsonPath("$.schedule.active").value(false))
+                .andExpect(jsonPath("$.affectedBookings.length()").value(1));
+        agendaSlots(day).andExpect(jsonPath("$.slots.length()").value(1));
+        agendaSlots(weekAfter).andExpect(jsonPath("$.slots.length()").value(0));
+
+        setRuleActive(ruleId, true).andExpect(status().isOk());
+        agendaSlots(weekAfter).andExpect(jsonPath("$.slots.length()").value(1));
+    }
+
+    @Test
+    void anOnRequestRuleCannotGetAFixedTime() throws Exception {
+        Long ruleId = idOf(send(post("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()), admin,
+                "{\"dayOfWeek\":%d,\"capacity\":4}".formatted(weekday)));
+
+        updateRule(ruleId, "10:00", 4)
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("Este servicio se coordina por viaje: no lleva hora fija."));
+    }
+
+    // ------------------------------------------------------------------ blocked days
+
+    @Test
+    void aBlockIsRejectedWhileThereAreBookingsAndAcceptedAfterCancellingTheSlot() throws Exception {
+        createRule(weekday, "03:00", 4);
+        Long slotId = slotOn(day);
+        book(slotId, 1);
+
+        block(day, null)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.bookings[0].customerPhone").exists());
+
+        send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
+                .andExpect(status().isOk());
+        block(day, null).andExpect(status().isCreated());
+    }
+
+    @Test
+    void blockingDeletesEmptySlotsAndUnblockingBringsThemBack() throws Exception {
+        createRule(weekday, "03:00", 4);
+        slotOn(day);
+
+        Long blockId = idOf(block(day, doorToDoor.getId())
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.offeringName").value("Puerta a puerta")));
+        agendaSlots(day).andExpect(jsonPath("$.slots.length()").value(0));
+        mvc.perform(get("/api/v1/admin/blocked-periods").with(as(admin)))
+                .andExpect(jsonPath("$[0].id").value(blockId));
+
+        mvc.perform(delete("/api/v1/admin/blocked-periods/{id}", blockId).with(as(admin)).with(csrf()))
+                .andExpect(status().isNoContent());
+        agendaSlots(day).andExpect(jsonPath("$.slots.length()").value(1));
+    }
+
+    @Test
+    void pastDaysCannotBeBlocked() throws Exception {
+        block(LocalDate.now(clock).minusDays(1), null).andExpect(status().isUnprocessableContent());
+    }
+
+    // ------------------------------------------------------------------ slot cancellation
+
+    @Test
+    void cancellingASlotCancelsItsBookingsAndListsTheCustomers() throws Exception {
+        Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
+        Long bookingId = book(slotId, 2);
+        Long parcelId = requestParcel(slotId);
+
+        send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slot.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.affectedBookings.length()").value(2));
+
+        mvc.perform(get("/api/v1/bookings").with(as(customer)))
+                .andExpect(jsonPath("$[?(@.id == %d)].status".formatted(bookingId)).value("CANCELLED"));
+        mvc.perform(get("/api/v1/parcels/{id}", parcelId).with(as(customer)))
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        mvc.perform(get("/api/v1/offerings/{id}/slots", doorToDoor.getId()).with(as(customer)))
+                .andExpect(jsonPath("$[?(@.id == %d)]".formatted(slotId)).isEmpty());
+        send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
+                .andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void aSlotWithAParcelOnItsWayCannotBeCancelled() throws Exception {
+        Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
+        Long parcelId = requestParcel(slotId);
+        send(put("/api/v1/admin/parcels/{id}/quote", parcelId), admin, "{\"price\":5000}");
+        send(patch("/api/v1/parcels/{id}", parcelId), customer, "{\"status\":\"CONFIRMED\"}");
+        send(patch("/api/v1/admin/parcels/{id}", parcelId), admin, "{\"status\":\"PICKED_UP\"}");
+
+        send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("La salida tiene paquetes ya retirados: no se puede cancelar."));
+    }
+
+    // ------------------------------------------------------------------ agenda and access
+
+    @Test
+    void theAgendaShowsPassengersParcelsAndTheExclusiveTrip() throws Exception {
+        LocalDate tuesday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
+        data.exclusiveOffering(companyId);
+        Long slotId = data.slot(companyId, doorToDoor, tuesday, 4).getId();
+        book(slotId, 2);
+        requestParcel(slotId);
+        Long tripId = idOf(send(post("/api/v1/exclusive-trips"), customer, """
+                {"date":"%s","requestedTime":"14:00","direction":"RETURN","passengers":1,
+                 "originAddress":"Ezeiza","destinationAddress":"Rojas"}""".formatted(tuesday)));
+        send(put("/api/v1/admin/exclusive-trips/{id}/quote", tripId), admin, "{\"price\":120000}");
+
+        mvc.perform(get("/api/v1/admin/agenda").param("date", tuesday.toString()).with(as(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.slots[0].offeringName").value("Puerta a puerta"))
+                .andExpect(jsonPath("$.slots[0].passengers[0].seats").value(2))
+                .andExpect(jsonPath("$.slots[0].passengers[0].originAddress").value("Av. Siempreviva 742, Rojas"))
+                .andExpect(jsonPath("$.slots[0].passengers[0].customer.phone").exists())
+                .andExpect(jsonPath("$.slots[0].parcels[0].parcel.description").value("Caja"))
+                .andExpect(jsonPath("$.exclusiveTrips[0].trip.id").value(tripId));
+
+        AuthenticatedUser otherAdmin = data.admin(data.newCompany());
+        mvc.perform(get("/api/v1/admin/agenda").param("date", tuesday.toString()).with(as(otherAdmin)))
+                .andExpect(jsonPath("$.slots.length()").value(0))
+                .andExpect(jsonPath("$.exclusiveTrips.length()").value(0));
+    }
+
+    @Test
+    void theCompanyCanCancelAConfirmedExclusiveTripAndTheDayIsFreed() throws Exception {
+        LocalDate tuesday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
+        data.exclusiveOffering(companyId);
+        Long tripId = idOf(send(post("/api/v1/exclusive-trips"), customer, """
+                {"date":"%s","requestedTime":"14:00","direction":"RETURN","passengers":1,
+                 "originAddress":"Ezeiza","destinationAddress":"Rojas"}""".formatted(tuesday)));
+        send(put("/api/v1/admin/exclusive-trips/{id}/quote", tripId), admin, "{\"price\":120000}");
+        send(patch("/api/v1/exclusive-trips/{id}", tripId), customer, "{\"status\":\"CONFIRMED\"}");
+
+        send(patch("/api/v1/admin/exclusive-trips/{id}", tripId), admin, "{\"status\":\"CANCELLED\"}")
+                .andExpect(jsonPath("$.trip.status").value("CANCELLED"));
+        mvc.perform(get("/api/v1/exclusive-trips/available-days").with(as(customer)))
+                .andExpect(jsonPath("$[?(@.date == '%s')]".formatted(tuesday)).isNotEmpty());
+    }
+
+    @Test
+    void customersCannotUseThePanel() throws Exception {
+        mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString()).with(as(customer)))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/blocked-periods").with(as(customer))).andExpect(status().isForbidden());
+        block(day, null, customer).andExpect(status().isForbidden());
+        send(patch("/api/v1/admin/slots/{id}", 1L), customer, "{\"status\":\"CANCELLED\"}")
+                .andExpect(status().isForbidden());
+        send(post("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()), customer,
+                "{\"dayOfWeek\":1,\"departureTime\":\"03:00\",\"capacity\":4}").andExpect(status().isForbidden());
+        send(put("/api/v1/admin/schedules/{id}", 1L), customer, "{\"departureTime\":\"03:00\",\"capacity\":4}")
+                .andExpect(status().isForbidden());
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private Long createRule(int dayOfWeek, String time, int capacity) throws Exception {
+        return idOf(send(post("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()), admin,
+                "{\"dayOfWeek\":%d,\"departureTime\":\"%s\",\"route\":\"Rojas a Capital\",\"capacity\":%d}"
+                        .formatted(dayOfWeek, time, capacity))
+                .andExpect(status().isCreated()));
+    }
+
+    private ResultActions updateRule(Long ruleId, String time, int capacity) throws Exception {
+        return send(put("/api/v1/admin/schedules/{id}", ruleId), admin,
+                "{\"departureTime\":\"%s\",\"route\":\"Rojas a Capital\",\"capacity\":%d}".formatted(time, capacity));
+    }
+
+    private ResultActions setRuleActive(Long ruleId, boolean active) throws Exception {
+        return send(patch("/api/v1/admin/schedules/{id}", ruleId), admin, "{\"active\":" + active + "}");
+    }
+
+    private Long slotOn(LocalDate date) throws Exception {
+        String json = agendaSlots(date).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(json, "$.slots[0].slot.id")).longValue();
+    }
+
+    private ResultActions agendaSlots(LocalDate date) throws Exception {
+        return mvc.perform(get("/api/v1/admin/agenda").param("date", date.toString()).with(as(admin)))
+                .andExpect(status().isOk());
+    }
+
+    private Long book(Long slotId, int seats) throws Exception {
+        return idOf(send(post("/api/v1/bookings"), customer, """
+                {"slotId":%d,"seats":%d,"originAddress":"Av. Siempreviva 742, Rojas",
+                 "destinationAddress":"Florida 100, CABA"}""".formatted(slotId, seats))
+                .andExpect(status().isCreated()));
+    }
+
+    private Long requestParcel(Long slotId) throws Exception {
+        return idOf(send(post("/api/v1/parcels"), customer, """
+                {"slotId":%d,"type":"SHIPMENT","originAddress":"A 1","destinationAddress":"B 2",
+                 "description":"Caja","size":"SMALL","cashEnvelope":false,"senderName":"Ana",
+                 "senderPhone":"2475408616","recipientName":"Luis","recipientPhone":"1155550000"}"""
+                .formatted(slotId)).andExpect(status().isCreated()));
+    }
+
+    private ResultActions block(LocalDate date, Long offeringId) throws Exception {
+        return block(date, offeringId, admin);
+    }
+
+    private ResultActions block(LocalDate date, Long offeringId, AuthenticatedUser user) throws Exception {
+        return send(post("/api/v1/admin/blocked-periods"), user,
+                "{\"startDate\":\"%s\",\"endDate\":\"%s\",\"reason\":\"Feriado\",\"offeringId\":%s}"
+                        .formatted(date, date, offeringId));
+    }
+
+    private ResultActions send(MockHttpServletRequestBuilder request, AuthenticatedUser user, String body)
+            throws Exception {
+        return mvc.perform(request.with(as(user)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private static Long idOf(ResultActions result) throws Exception {
+        return ((Number) JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+    }
+}

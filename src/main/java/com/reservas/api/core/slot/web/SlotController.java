@@ -1,0 +1,30 @@
+package com.reservas.api.core.slot.web;
+
+import java.time.LocalDate;
+import java.util.List;
+
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.reservas.api.core.slot.service.SlotQueryService;
+import com.reservas.api.core.slot.web.dto.SlotResponse;
+
+@RestController
+public class SlotController {
+
+    private final SlotQueryService slotQuery;
+
+    public SlotController(SlotQueryService slotQuery) {
+        this.slotQuery = slotQuery;
+    }
+
+    @GetMapping("/api/v1/offerings/{offeringId}/slots")
+    public List<SlotResponse> list(@PathVariable Long offeringId,
+                                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return slotQuery.availableSlots(offeringId, from, to).stream().map(SlotResponse::from).toList();
+    }
+}

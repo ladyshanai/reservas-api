@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: reservas-api
+
+  # Lee las credenciales del archivo .env de la raíz del proyecto (no se sube a git).
+  # Si no existe, se usan las variables de entorno del sistema (producción).
+  config:
+    import: optional:file:.env[.properties]
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+
+  jpa:
+    # La sesión de base de datos no queda abierta durante la vista HTTP.
+    open-in-view: false
+    hibernate:
+      # El esquema lo crea solo Flyway; Hibernate únicamente verifica que coincida.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          # Fechas y horas se guardan en UTC; la conversión a hora argentina es tarea de la app.
+          time_zone: UTC
+
+  flyway:
+    locations: classpath:db/migration
+
+  servlet:
+    multipart:
+      # Una foto por pedido, de hasta 5 MB.
+      max-file-size: 5MB
+      max-request-size: 6MB
+
+server:
+  servlet:
+    session:
+      # Sesión válida 8 horas sin actividad.
+      timeout: 8h
+      cookie:
+        http-only: true
+        secure: true
+        same-site: lax
+  error:
+    # Nunca mostrar detalles internos al cliente cuando hay un error.
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+    include-exception: false
+
+app:
+  cors:
+    # Origen permitido del frontend (React). En producción, el dominio real.
+    origin: ${APP_CORS_ORIGIN:http://localhost:5173}
+  # Administrador que se crea al arrancar si la empresa todavía no tiene uno. Valores en .env.
+  initial-admin:
+    company-slug: ${ADMIN_COMPANY_SLUG:}
+    name: ${ADMIN_NAME:}
+    phone: ${ADMIN_PHONE:}
+    password: ${ADMIN_PASSWORD:}
+  # Zona horaria del negocio: fechas y horarios de salidas se interpretan en esta zona.
+  time-zone: America/Argentina/Buenos_Aires
+  slots:
+    # Cuántos días hacia adelante se generan salidas.
+    days-ahead: 60
+    # Generación diaria automática (02:00, hora de Argentina).
+    generation-cron: "0 0 2 * * *"
+  storage:
+    # Carpeta de las fotos de paquetes. La app la crea si no existe. Nunca se sirve como archivos públicos.
+    photos-dir: ${PHOTOS_DIR:./data/photos}
