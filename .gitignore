@@ -37,3 +37,4 @@ build/
 
 ### Fotos de paquetes (datos de clientes, nunca a git) ###
 data/
+/.env.example
