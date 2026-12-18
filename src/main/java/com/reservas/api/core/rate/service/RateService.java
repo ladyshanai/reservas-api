@@ -16,32 +16,43 @@ import com.reservas.api.core.offering.repository.OfferingRepository;
 import com.reservas.api.core.rate.domain.Rate;
 import com.reservas.api.core.rate.repository.RateRepository;
 
-/** Price history of an offering. Prices are never edited: a new rate starts on a date. */
+/**
+ * Price history of every offering, per variant. Prices are never edited: a new rate starts on a date.
+ * Fixed-price offerings charge the rate in force; quoted ones use it as the base price.
+ */
 @Service
 public class RateService {
 
     private final OfferingRepository offerings;
     private final RateRepository rates;
+    private final RateVariants variants;
     private final Clock clock;
 
-    public RateService(OfferingRepository offerings, RateRepository rates, Clock clock) {
+    public RateService(OfferingRepository offerings, RateRepository rates, RateVariants variants, Clock clock) {
         this.offerings = offerings;
         this.rates = rates;
+        this.variants = variants;
         this.clock = clock;
     }
 
+    /** New price from a date on. Without a variant, the offering's single price (STANDARD). */
     @Transactional
-    public Rate create(Long offeringId, BigDecimal amount, LocalDate validFrom) {
+    public Rate create(Long offeringId, String variant, BigDecimal amount, LocalDate validFrom) {
         Offering offering = offerings.getActiveById(offeringId);
+        String chosen = variant == null ? Rate.STANDARD : variant;
+        if (!variants.of(offering).contains(chosen)) {
+            throw new BusinessRuleException("Ese servicio no tiene precio para la opción elegida.");
+        }
         if (validFrom.isBefore(LocalDate.now(clock))) {
             throw new BusinessRuleException("La vigencia de un precio no puede empezar en el pasado.");
         }
-        if (rates.existsByOfferingIdAndValidFrom(offeringId, validFrom)) {
+        if (rates.existsByOfferingIdAndVariantAndValidFrom(offeringId, chosen, validFrom)) {
             throw new ConflictException("Ya hay un precio cargado para esa fecha.");
         }
-        return rates.save(new Rate(offering, amount, validFrom));
+        return rates.save(new Rate(offering, chosen, amount, validFrom));
     }
 
+    /** Every rate of the offering, newest first. */
     @Transactional(readOnly = true)
     public List<Rate> history(Long offeringId) {
         offerings.getActiveById(offeringId);
@@ -49,25 +60,28 @@ public class RateService {
     }
 
     /**
-     * Rate in force today plus the ones already scheduled, oldest first: what a customer needs
-     * to know the price of any upcoming departure. Past rates are not exposed.
-     * Quoted offerings have no rates, so the list is empty.
+     * For each variant, the rate in force today plus the ones already scheduled, oldest first: what a
+     * customer needs to know the price of any upcoming date. Past rates are not exposed.
      */
     @Transactional(readOnly = true)
     public List<Rate> currentAndUpcoming(Long offeringId) {
-        offerings.getActiveById(offeringId);
+        Offering offering = offerings.getActiveById(offeringId);
         LocalDate today = LocalDate.now(clock);
         List<Rate> result = new ArrayList<>();
-        rates.findFirstByOfferingIdAndValidFromLessThanEqualOrderByValidFromDesc(offeringId, today)
-                .ifPresent(result::add);
-        result.addAll(rates.findByOfferingIdAndValidFromAfterOrderByValidFromAsc(offeringId, today));
+        for (String variant : variants.of(offering)) {
+            rates.findFirstByOfferingIdAndVariantAndValidFromLessThanEqualOrderByValidFromDesc(
+                    offeringId, variant, today).ifPresent(result::add);
+            result.addAll(rates.findByOfferingIdAndVariantAndValidFromAfterOrderByValidFromAsc(
+                    offeringId, variant, today));
+        }
         return result;
     }
 
-    /** Price in force for the offering on the given date. */
+    /** Single price (STANDARD) in force for the offering on the given date. */
     @Transactional(readOnly = true)
     public BigDecimal priceOn(Long offeringId, LocalDate date) {
-        return rates.findFirstByOfferingIdAndValidFromLessThanEqualOrderByValidFromDesc(offeringId, date)
+        return rates.findFirstByOfferingIdAndVariantAndValidFromLessThanEqualOrderByValidFromDesc(
+                        offeringId, Rate.STANDARD, date)
                 .map(Rate::getAmount)
                 .orElseThrow(() -> new BusinessRuleException("El servicio no tiene un precio vigente."));
     }

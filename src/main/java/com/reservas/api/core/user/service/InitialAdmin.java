@@ -48,8 +48,8 @@ public class InitialAdmin implements ApplicationRunner {
             log.info("La empresa {} ya tiene administrador: no se crea otro.", properties.companySlug());
             return;
         }
-        registration.register(properties.companySlug(), properties.nameOrDefault(), properties.phone(), null,
-                properties.password(), Role.ADMIN);
+        registration.registerAdmin(properties.companySlug(), properties.nameOrDefault(), properties.phone(), null,
+                properties.password());
         log.info("Administrador inicial creado para la empresa {}.", properties.companySlug());
     }
 }

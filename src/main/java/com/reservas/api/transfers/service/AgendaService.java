@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.core.booking.repository.BookingRepository;
+import com.reservas.api.core.booking.web.dto.CustomerResponse;
 import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.repository.SlotRepository;
 import com.reservas.api.core.slot.web.dto.AdminSlotResponse;
@@ -28,7 +29,6 @@ import com.reservas.api.transfers.web.dto.AdminParcelResponse;
 import com.reservas.api.transfers.web.dto.AgendaResponse;
 import com.reservas.api.transfers.web.dto.AgendaResponse.AgendaPassenger;
 import com.reservas.api.transfers.web.dto.AgendaResponse.AgendaSlot;
-import com.reservas.api.transfers.web.dto.CustomerSummary;
 
 /**
  * Everything Carlos needs for one working day: slots with passengers and parcels, and the exclusive trip.
@@ -39,9 +39,9 @@ public class AgendaService {
 
     /** Bookings shown in the agenda: going on or already done. Cancelled and rejected ones are left out. */
     private static final Set<BookingStatus> SHOWN = EnumSet.of(BookingStatus.REQUESTED, BookingStatus.QUOTED,
-            BookingStatus.CONFIRMED, BookingStatus.PICKED_UP, BookingStatus.COMPLETED);
+            BookingStatus.PENDING_PAYMENT, BookingStatus.CONFIRMED, BookingStatus.PICKED_UP, BookingStatus.COMPLETED);
     private static final Set<BookingStatus> SHOWN_EXCLUSIVE = EnumSet.of(BookingStatus.QUOTED,
-            BookingStatus.CONFIRMED, BookingStatus.COMPLETED);
+            BookingStatus.PENDING_PAYMENT, BookingStatus.CONFIRMED, BookingStatus.COMPLETED);
 
     private final SlotRepository slots;
     private final BookingRepository bookings;
@@ -95,8 +95,8 @@ public class AgendaService {
     }
 
     private static AgendaPassenger passenger(Booking booking, PassengerTransfer transfer) {
-        return new AgendaPassenger(booking.getId(), booking.getStatus(), booking.getSeats(),
-                CustomerSummary.from(booking.getUser()), transfer.getOriginAddress(),
+        return new AgendaPassenger(booking.getId(), booking.getCode(), booking.getStatus(), booking.getSeats(),
+                CustomerResponse.from(booking.getCustomer()), transfer.getOriginAddress(),
                 transfer.getDestinationAddress(), transfer.getFlightCode());
     }
 }

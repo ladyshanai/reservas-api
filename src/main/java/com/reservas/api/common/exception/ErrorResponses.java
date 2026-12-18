@@ -23,7 +23,7 @@ public final class ErrorResponses {
             Map.entry(413, "Archivo demasiado grande"),
             Map.entry(415, "Tipo de contenido no soportado"),
             Map.entry(422, "Regla de negocio no cumplida"),
-            Map.entry(429, "Demasiados intentos"),
+            Map.entry(429, "Demasiados pedidos"),
             Map.entry(500, "Error interno"));
 
     private static final Map<Integer, String> DEFAULT_DETAILS = Map.of(

@@ -10,13 +10,14 @@ import java.time.ZoneOffset;
 
 import org.junit.jupiter.api.Test;
 
-/** Unit test of the login attempt limiter, with a controlled clock. */
-class LoginAttemptLimiterTest {
+/** Unit test of the attempt limiter (as configured for login), with a controlled clock. */
+class AttemptLimiterTest {
 
     private static final String KEY = "company|1100000000";
 
     private final ManualClock clock = new ManualClock();
-    private final LoginAttemptLimiter limiter = new LoginAttemptLimiter(clock);
+    private final AttemptLimiter limiter = new AttemptLimiter(clock, AttemptLimitConfig.LOGIN_MAX_ATTEMPTS,
+            AttemptLimitConfig.BLOCK_DURATION);
 
     @Test
     void fourFailuresDoNotBlockButTheFifthDoes() {
@@ -31,7 +32,7 @@ class LoginAttemptLimiterTest {
     void theBlockIsLiftedAfterFifteenMinutes() {
         fail(5);
 
-        clock.advance(LoginAttemptLimiter.BLOCK_DURATION);
+        clock.advance(AttemptLimitConfig.BLOCK_DURATION);
 
         assertThat(limiter.isBlocked(KEY)).isFalse();
     }

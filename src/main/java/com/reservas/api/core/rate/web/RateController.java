@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.reservas.api.common.web.PublicApi;
 import com.reservas.api.core.rate.service.RateService;
 import com.reservas.api.core.rate.web.dto.OfferingRateResponse;
 
@@ -19,7 +20,7 @@ public class RateController {
         this.rateService = rateService;
     }
 
-    @GetMapping("/api/v1/offerings/{offeringId}/rates")
+    @GetMapping(PublicApi.BASE + "/offerings/{offeringId}/rates")
     public List<OfferingRateResponse> currentAndUpcoming(@PathVariable Long offeringId) {
         return rateService.currentAndUpcoming(offeringId).stream().map(OfferingRateResponse::from).toList();
     }

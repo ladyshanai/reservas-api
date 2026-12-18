@@ -36,10 +36,12 @@ public class SecurityConfig {
             throws Exception {
         http
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers(HttpMethod.POST, "/api/v1/sessions", "/api/v1/users").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/v1/csrf-token", "/api/v1/public/**").permitAll()
-                .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
-                .requestMatchers("/api/**").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/v1/sessions").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/csrf-token").permitAll()
+                // Public layer: customers book and look up their bookings without an account (CSRF still applies).
+                .requestMatchers("/api/v1/public/**").permitAll()
+                // Admin layer: only the company's staff has an account.
+                .requestMatchers("/api/**").hasRole("ADMIN")
                 .anyRequest().denyAll())
             .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfRepository))
             .cors(cors -> { })

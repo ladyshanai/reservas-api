@@ -1,4 +1,6 @@
-package com.reservas.api.core.user.domain;
+package com.reservas.api.common.domain;
+
+import java.util.Optional;
 
 import com.reservas.api.common.exception.BusinessRuleException;
 
@@ -12,6 +14,15 @@ public final class PhoneNumber {
     private static final int MAX_DIGITS = 15;
 
     private PhoneNumber() {
+    }
+
+    /** Same as {@link #normalize} but without an error, for lookups where a bad phone simply matches nothing. */
+    public static Optional<String> tryNormalize(String phone) {
+        try {
+            return Optional.of(normalize(phone));
+        } catch (BusinessRuleException e) {
+            return Optional.empty();
+        }
     }
 
     public static String normalize(String phone) {

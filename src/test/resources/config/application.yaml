@@ -3,3 +3,6 @@
 app:
   storage:
     photos-dir: target/test-photos
+  payments:
+    # Los tests vencen reservas a mano: el job programado queda apagado.
+    expiry-cron: "-"

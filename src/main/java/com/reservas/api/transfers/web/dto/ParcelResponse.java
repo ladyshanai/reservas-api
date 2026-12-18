@@ -12,7 +12,8 @@ import com.reservas.api.transfers.domain.ParcelPhoto;
 import com.reservas.api.transfers.domain.ParcelSize;
 import com.reservas.api.transfers.domain.ParcelType;
 
-public record ParcelResponse(Long id, Long bookingId, BookingStatus status, ParcelType type, LocalDate date,
+public record ParcelResponse(Long id, Long bookingId, String bookingCode, BookingStatus status, ParcelType type,
+                             LocalDate date,
                              LocalTime departureTime, String route, String originAddress,
                              String destinationAddress, String description, ParcelSize size,
                              boolean cashEnvelope, BigDecimal declaredAmount, String senderName,
@@ -21,7 +22,8 @@ public record ParcelResponse(Long id, Long bookingId, BookingStatus status, Parc
 
     public static ParcelResponse from(Parcel parcel) {
         Booking booking = parcel.getBooking();
-        return new ParcelResponse(parcel.getId(), booking.getId(), booking.getStatus(), parcel.getType(),
+        return new ParcelResponse(parcel.getId(), booking.getId(), booking.getCode(), booking.getStatus(),
+                parcel.getType(),
                 booking.getDate(), booking.getSlot().getDepartureTime(), booking.getSlot().getRoute(),
                 parcel.getOriginAddress(), parcel.getDestinationAddress(), parcel.getDescription(),
                 parcel.getSize(), parcel.isCashEnvelope(), parcel.getDeclaredAmount(), parcel.getSenderName(),

@@ -87,7 +87,7 @@ public class ExclusiveTripCalendar {
         requireNotTaken(date);
     }
 
-    public void requireNotTaken(LocalDate date) {
+    private void requireNotTaken(LocalDate date) {
         if (trips.existsByConfirmedDate(date)) {
             throw new ConflictException("Ese día ya tiene un viaje exclusivo confirmado.");
         }

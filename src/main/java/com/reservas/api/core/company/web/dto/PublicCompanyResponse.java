@@ -21,7 +21,10 @@ public record PublicCompanyResponse(String slug, String name, String logoUrl, St
                 publicCompany.offerings().stream().map(PublicOffering::from).toList());
     }
 
-    /** price: null when the company quotes each request, or no price is set yet. */
+    /**
+     * price: the price in force, or the lowest one ("from") when the offering has options or is quoted
+     * (then it is a base price); null if no price is set yet.
+     */
     public record PublicOffering(String code, String name, PricingMode pricingMode, String travelsWith,
                                  PublicPrice price, List<PublicSchedule> schedules) {
 

@@ -1,7 +1,5 @@
 package com.reservas.api.transfers.service;
 
-import java.math.BigDecimal;
-import java.time.LocalTime;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
@@ -13,7 +11,7 @@ import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.transfers.domain.ExclusiveTrip;
 import com.reservas.api.transfers.repository.ExclusiveTripRepository;
 
-/** Company side of exclusive trips: review requests, quote price and time, close them. */
+/** Company side of exclusive trips: review them, complete or cancel them (the price is fixed). */
 @Service
 public class AdminExclusiveTripService {
 
@@ -35,15 +33,10 @@ public class AdminExclusiveTripService {
         return find(tripId);
     }
 
-    /** Price and agreed time. Without a time, the one requested by the customer is kept. */
-    @Transactional
-    public ExclusiveTrip quote(Long tripId, BigDecimal price, LocalTime agreedTime) {
-        ExclusiveTrip trip = find(tripId);
-        trip.quote(price, agreedTime != null ? agreedTime : trip.getRequestedTime());
-        return trip;
-    }
-
-    /** Done (COMPLETED), rejected (REJECTED) or cancelled by the company (CANCELLED, frees the day). */
+    /**
+     * Done (COMPLETED), cancelled by the company (CANCELLED, frees the day) or rejected (REJECTED, only
+     * requests made before fixed prices).
+     */
     @Transactional
     public ExclusiveTrip changeStatus(Long tripId, BookingStatus newStatus) {
         ExclusiveTrip trip = find(tripId);

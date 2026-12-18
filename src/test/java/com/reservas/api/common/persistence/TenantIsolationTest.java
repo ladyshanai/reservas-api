@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.UUID;
@@ -20,7 +21,9 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import com.reservas.api.TestcontainersConfiguration;
 import com.reservas.api.common.tenant.TenantContext;
 import com.reservas.api.core.booking.domain.Booking;
+import com.reservas.api.core.booking.domain.BookingCode;
 import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.core.booking.domain.Customer;
 import com.reservas.api.core.booking.repository.BookingRepository;
 import com.reservas.api.core.company.domain.Company;
 import com.reservas.api.core.company.repository.CompanyRepository;
@@ -55,6 +58,7 @@ class TenantIsolationTest {
 
     /** Same phone in both companies: valid, because uniqueness is per company. */
     private static final String PHONE = "1100000000";
+    private static final Customer CUSTOMER = new Customer("Ana Pérez", PHONE, null);
 
     private final TenantContext tenantContext;
     private final CompanyRepository companies;
@@ -139,7 +143,7 @@ class TenantIsolationTest {
                 .isInstanceOf(ObjectOptimisticLockingFailureException.class);
 
         Booking reloaded = asB(() -> bookings.findById(bookingOfB.getId()).orElseThrow());
-        assertThat(reloaded.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+        assertThat(reloaded.getStatus()).isEqualTo(BookingStatus.PENDING_PAYMENT);
     }
 
     @Test
@@ -156,7 +160,8 @@ class TenantIsolationTest {
 
     @Test
     void theDatabaseRejectsABookingPointingToASlotOfAnotherCompany() {
-        Booking crossed = Booking.confirmed(a.user(), a.offering(), b.slot(), 1, BigDecimal.TEN);
+        Booking crossed = Booking.awaitingPayment(BookingCode.random(), CUSTOMER, a.offering(), b.slot(), 1, BigDecimal.TEN,
+                Instant.now().plusSeconds(1800));
 
         // The foreign key (company_id, slot_id) does not exist for A.
         assertThatThrownBy(() -> asA(() -> bookings.save(crossed)))
@@ -217,12 +222,13 @@ class TenantIsolationTest {
         return tenantContext.runAs(company.getId(), () -> {
             Offering offering = offerings.save(
                     new Offering("TRANSFER", "Traslado", BusinessModule.TRANSFERS, PricingMode.FIXED));
-            User user = users.save(new User("Customer " + suffix, PHONE, null, "test-hash", Role.CUSTOMER));
+            User user = users.save(new User("Admin " + suffix, PHONE, null, "test-hash", Role.ADMIN));
             LocalDate date = LocalDate.now().plusDays(7);
             Slot slot = slots.save(new Slot(offering, date, LocalTime.of(3, 0), "Ida", 4));
             Slot freeSlot = slots.save(new Slot(offering, date, LocalTime.of(16, 0), "Vuelta", 4));
             Booking booking = bookings.save(
-                    Booking.confirmed(user, offering, slot, 1, new BigDecimal("15000.00")));
+                    Booking.awaitingPayment(BookingCode.random(), CUSTOMER, offering, slot, 1, new BigDecimal("15000.00"),
+                            Instant.now().plusSeconds(1800)));
             return new CompanyData(company.getId(), offering, user, slot, freeSlot, booking);
         });
     }

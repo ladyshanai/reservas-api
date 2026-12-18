@@ -11,9 +11,9 @@ import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.slot.domain.Slot;
-import com.reservas.api.core.user.domain.User;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -32,12 +32,14 @@ import jakarta.persistence.Version;
 @Table(name = "booking")
 public class Booking extends TenantEntity {
 
-    private static final Set<BookingStatus> FINAL_STATUSES =
-            EnumSet.of(BookingStatus.REJECTED, BookingStatus.CANCELLED, BookingStatus.COMPLETED);
+    private static final Set<BookingStatus> FINAL_STATUSES = EnumSet.of(BookingStatus.REJECTED,
+            BookingStatus.CANCELLED, BookingStatus.EXPIRED, BookingStatus.COMPLETED);
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "user_id", nullable = false, updatable = false)
-    private User user;
+    @Column(nullable = false, updatable = false, length = BookingCode.LENGTH)
+    private String code;
+
+    @Embedded
+    private Customer customer;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "offering_id", nullable = false, updatable = false)
@@ -60,6 +62,10 @@ public class Booking extends TenantEntity {
     @Column(name = "applied_price", precision = 12, scale = 2)
     private BigDecimal appliedPrice;
 
+    /** Until when an unpaid booking holds its seats (or day). Null for bookings that are not paid online. */
+    @Column(name = "payment_due_at")
+    private Instant paymentDueAt;
+
     @Column(name = "created_at", nullable = false, updatable = false, insertable = false)
     private Instant createdAt;
 
@@ -74,44 +80,59 @@ public class Booking extends TenantEntity {
         // required by JPA
     }
 
-    /** Fixed-price booking confirmed on the spot (e.g. door to door with a free seat). */
-    public static Booking confirmed(User user, Offering offering, Slot slot, int seats, BigDecimal price) {
+    private Booking(String code, Customer customer) {
+        this.code = BookingCode.normalize(code).orElseThrow(() -> new IllegalArgumentException("Invalid code"));
+        this.customer = Objects.requireNonNull(customer, "customer");
+    }
+
+    /** Only the customer who made it, by its code and phone, can manage it without an account. */
+    public boolean belongsTo(String phone) {
+        return customer.getPhone().equals(phone);
+    }
+
+    /**
+     * Fixed-price booking of seats on a slot (door to door). It holds the seats until it is paid,
+     * at most until {@code paymentDueAt}.
+     */
+    public static Booking awaitingPayment(String code, Customer customer, Offering offering, Slot slot, int seats,
+                                          BigDecimal price, Instant paymentDueAt) {
         Objects.requireNonNull(slot, "slot");
         if (seats <= 0) {
             throw new BusinessRuleException("La cantidad de lugares debe ser mayor a cero.");
         }
+        Booking booking = awaitingPayment(code, customer, offering, slot.getDate(), price, paymentDueAt);
+        booking.slot = slot;
+        booking.seats = seats;
+        return booking;
+    }
+
+    /** Fixed-price booking of a whole date, without a slot (exclusive trip), waiting for its payment. */
+    public static Booking awaitingPaymentOn(String code, Customer customer, Offering offering, LocalDate date,
+                                            BigDecimal price, Instant paymentDueAt) {
+        return awaitingPayment(code, customer, offering, date, price, paymentDueAt);
+    }
+
+    private static Booking awaitingPayment(String code, Customer customer, Offering offering, LocalDate date,
+                                           BigDecimal price, Instant paymentDueAt) {
         if (price == null || price.signum() < 0) {
             throw new BusinessRuleException("El precio no puede ser negativo.");
         }
-        Booking booking = new Booking();
-        booking.user = Objects.requireNonNull(user, "user");
+        Booking booking = new Booking(code, customer);
         booking.offering = Objects.requireNonNull(offering, "offering");
-        booking.slot = slot;
-        booking.date = slot.getDate();
-        booking.seats = seats;
-        booking.status = BookingStatus.CONFIRMED;
+        booking.date = Objects.requireNonNull(date, "date");
+        booking.seats = 0;
+        booking.status = BookingStatus.PENDING_PAYMENT;
         booking.appliedPrice = price;
+        booking.paymentDueAt = Objects.requireNonNull(paymentDueAt, "paymentDueAt");
         return booking;
     }
 
     /** Quoted booking (e.g. a parcel): waits for the company's price, takes no seats. */
-    public static Booking requested(User user, Offering offering, Slot slot) {
-        Booking booking = new Booking();
-        booking.user = Objects.requireNonNull(user, "user");
+    public static Booking requested(String code, Customer customer, Offering offering, Slot slot) {
+        Booking booking = new Booking(code, customer);
         booking.offering = Objects.requireNonNull(offering, "offering");
         booking.slot = Objects.requireNonNull(slot, "slot");
         booking.date = slot.getDate();
-        booking.seats = 0;
-        booking.status = BookingStatus.REQUESTED;
-        return booking;
-    }
-
-    /** On-request booking for a date, without a slot (e.g. an exclusive trip). Waits for the company's price. */
-    public static Booking requestedOn(User user, Offering offering, LocalDate date) {
-        Booking booking = new Booking();
-        booking.user = Objects.requireNonNull(user, "user");
-        booking.offering = Objects.requireNonNull(offering, "offering");
-        booking.date = Objects.requireNonNull(date, "date");
         booking.seats = 0;
         booking.status = BookingStatus.REQUESTED;
         return booking;
@@ -134,6 +155,21 @@ public class Booking extends TenantEntity {
     public void reject() {
         moveTo(BookingStatus.REJECTED, "La solicitud ya no se puede rechazar.",
                 BookingStatus.REQUESTED, BookingStatus.QUOTED);
+    }
+
+    /** The payment was approved: the booking is confirmed. */
+    public void confirmPayment() {
+        moveTo(BookingStatus.CONFIRMED, "La reserva no está esperando un pago.", BookingStatus.PENDING_PAYMENT);
+    }
+
+    /** True while it waits for its payment and the time to pay has run out. */
+    public boolean isPaymentOverdue(Instant now) {
+        return status == BookingStatus.PENDING_PAYMENT && !now.isBefore(paymentDueAt);
+    }
+
+    /** Not paid in time. Whoever holds its seats or day must give them back. */
+    public void expire() {
+        moveTo(BookingStatus.EXPIRED, "La reserva no está esperando un pago.", BookingStatus.PENDING_PAYMENT);
     }
 
     public void markPickedUp() {
@@ -168,13 +204,15 @@ public class Booking extends TenantEntity {
         this.updatedAt = Instant.now();
     }
 
-    public User getUser() { return user; }
+    public String getCode() { return code; }
+    public Customer getCustomer() { return customer; }
     public Offering getOffering() { return offering; }
     public Slot getSlot() { return slot; }
     public LocalDate getDate() { return date; }
     public int getSeats() { return seats; }
     public BookingStatus getStatus() { return status; }
     public BigDecimal getAppliedPrice() { return appliedPrice; }
+    public Instant getPaymentDueAt() { return paymentDueAt; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

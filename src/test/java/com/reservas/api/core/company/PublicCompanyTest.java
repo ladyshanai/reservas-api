@@ -64,7 +64,10 @@ class PublicCompanyTest {
         data.rate(companyId, doorToDoor, "9000.00", today.minusDays(30));
         data.rate(companyId, doorToDoor, "10000.00", today.minusDays(1));
         data.rate(companyId, doorToDoor, "12000.00", today.plusDays(10));
-        data.parcelOffering(companyId, doorToDoor);
+        Offering parcel = data.parcelOffering(companyId, doorToDoor);
+        data.rate(companyId, parcel, "MEDIUM", "5000.00", today.minusDays(1));
+        data.rate(companyId, parcel, "SMALL", "3000.00", today.minusDays(1));
+        data.rate(companyId, parcel, "LARGE", "1000.00", today.plusDays(1));
         data.exclusiveOffering(companyId);
 
         mvc.perform(get(URL, slug))
@@ -77,7 +80,9 @@ class PublicCompanyTest {
                 // Sorted by name: Paquetería, Puerta a puerta, Viaje exclusivo.
                 .andExpect(jsonPath("$.offerings[0].code").value("PARCEL"))
                 .andExpect(jsonPath("$.offerings[0].travelsWith").value("Puerta a puerta"))
-                .andExpect(jsonPath("$.offerings[0].price").value(nullValue()))
+                .andExpect(jsonPath("$.offerings[0].pricingMode").value("QUOTED"))
+                // "From" price: the lowest size in force today (the cheaper one starts tomorrow).
+                .andExpect(jsonPath("$.offerings[0].price.amount").value(3000.00))
                 .andExpect(jsonPath("$.offerings[1].code").value("DOOR_TO_DOOR"))
                 .andExpect(jsonPath("$.offerings[1].pricingMode").value("FIXED"))
                 .andExpect(jsonPath("$.offerings[1].price.amount").value(10000.00))
@@ -89,6 +94,8 @@ class PublicCompanyTest {
                 .andExpect(jsonPath("$.offerings[1].schedules[1].departureTime").value("16:00:00"))
                 .andExpect(jsonPath("$.offerings[1].schedules[2].dayOfWeek").value(5))
                 .andExpect(jsonPath("$.offerings[2].code").value("EXCLUSIVE"))
+                .andExpect(jsonPath("$.offerings[2].pricingMode").value("FIXED"))
+                .andExpect(jsonPath("$.offerings[2].price.amount").value(90000.00))
                 .andExpect(jsonPath("$.offerings[2].schedules", hasSize(4)))
                 .andExpect(jsonPath("$.offerings[2].schedules[0].departureTime").value(nullValue()));
     }
@@ -137,10 +144,10 @@ class PublicCompanyTest {
     }
 
     @Test
-    void onlyReadingIsPublicAndTheRestOfTheApiStillNeedsASession() throws Exception {
-        mvc.perform(get("/api/v1/offerings")).andExpect(status().isUnauthorized());
+    void theRestOfTheApiStillNeedsASessionAndWritingNeedsCsrf() throws Exception {
+        mvc.perform(get("/api/v1/admin/agenda")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/public/anything-else")).andExpect(status().isNotFound());
-        // Writing is never public: without a session and a CSRF token it is rejected.
+        // Public writes (bookings) need the CSRF token like every other write.
         mvc.perform(post(URL, slug)).andExpect(status().isForbidden());
     }
 

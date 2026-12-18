@@ -6,7 +6,6 @@ import static org.hamcrest.Matchers.empty;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -24,11 +23,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
-import com.jayway.jsonpath.JsonPath;
 import com.reservas.api.TestcontainersConfiguration;
 import com.reservas.api.common.security.AuthenticatedUser;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.slot.domain.Slot;
+import com.reservas.api.support.PublicClient;
 import com.reservas.api.support.TestData;
 
 /** "No se aceptan más paquetes": the company closes a departure to new parcels. */
@@ -50,7 +49,8 @@ class ParcelIntakeClosureTest {
     private Long companyId;
     private Offering doorToDoor;
     private Slot slot;
-    private AuthenticatedUser customer;
+    private PublicClient client;
+    private String phone;
     private AuthenticatedUser admin;
 
     @BeforeEach
@@ -59,13 +59,15 @@ class ParcelIntakeClosureTest {
         doorToDoor = data.fixedPriceOffering(companyId);
         data.parcelOffering(companyId, doorToDoor);
         slot = data.slot(companyId, doorToDoor, LocalDate.now(clock).plusDays(7), 4);
-        customer = data.customer(companyId);
+        client = PublicClient.of(mvc, data.slugOf(companyId));
+        phone = PublicClient.newPhone();
         admin = data.admin(companyId);
     }
 
     @Test
     void aClosedDepartureTakesNoNewParcelsButKeepsTheRequestedOnes() throws Exception {
-        Long parcelId = idOf(requestParcel(slot.getId()).andExpect(status().isCreated()));
+        ResultActions created = requestParcel(slot.getId()).andExpect(status().isCreated());
+        Long parcelId = PublicClient.longAt(created, "$.parcel.id");
 
         close(admin, slot.getId()).andExpect(status().isNoContent());
         close(admin, slot.getId()).andExpect(status().isNoContent()); // idempotent
@@ -79,11 +81,10 @@ class ParcelIntakeClosureTest {
         mvc.perform(put("/api/v1/admin/parcels/{id}/quote", parcelId).with(as(admin)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"price\":5000}"))
                 .andExpect(status().isOk());
-        mvc.perform(patch("/api/v1/parcels/{id}", parcelId).with(as(customer)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CONFIRMED\"}"))
-                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+        client.changeStatus(PublicClient.codeOf(created), phone, "CONFIRMED")
+                .andExpect(jsonPath("$.booking.status").value("CONFIRMED"));
         // Passengers are not affected.
-        mvc.perform(get("/api/v1/offerings/{id}/slots", doorToDoor.getId()).with(as(customer)))
+        client.read("/offerings/{id}/slots", doorToDoor.getId())
                 .andExpect(jsonPath("$[*].id", contains(slot.getId().intValue())));
 
         reopen(admin, slot.getId()).andExpect(status().isNoContent());
@@ -97,7 +98,7 @@ class ParcelIntakeClosureTest {
     void aDepartureFullOfPassengersStillTakesParcels() throws Exception {
         Slot full = data.slot(companyId, doorToDoor, LocalDate.now(clock).plusDays(8), 0);
 
-        mvc.perform(get("/api/v1/offerings/{id}/slots", doorToDoor.getId()).with(as(customer)))
+        client.read("/offerings/{id}/slots", doorToDoor.getId())
                 .andExpect(jsonPath("$[*].id", contains(slot.getId().intValue())));
         openSlots().andExpect(jsonPath("$[*].id", contains(slot.getId().intValue(), full.getId().intValue())));
         requestParcel(full.getId()).andExpect(status().isCreated());
@@ -140,13 +141,14 @@ class ParcelIntakeClosureTest {
         Long otherCompany = data.newCompany();
         AuthenticatedUser otherAdmin = data.admin(otherCompany);
 
-        close(customer, slot.getId()).andExpect(status().isForbidden());
-        reopen(customer, slot.getId()).andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/admin/slots/{id}/parcel-closure", slot.getId()).with(csrf()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(delete("/api/v1/admin/slots/{id}/parcel-closure", slot.getId()).with(csrf()))
+                .andExpect(status().isUnauthorized());
         close(otherAdmin, slot.getId()).andExpect(status().isNotFound());
         mvc.perform(put("/api/v1/admin/slots/{id}/parcel-closure", slot.getId()).with(as(admin)))
                 .andExpect(status().isForbidden()); // no CSRF token
         openSlots().andExpect(jsonPath("$[*].id", contains(slot.getId().intValue())));
-        mvc.perform(get("/api/v1/parcels/slots")).andExpect(status().isUnauthorized());
     }
 
     // ------------------------------------------------------------------ helpers
@@ -165,21 +167,16 @@ class ParcelIntakeClosureTest {
     }
 
     private ResultActions openSlots() throws Exception {
-        return mvc.perform(get("/api/v1/parcels/slots").with(as(customer))).andExpect(status().isOk());
+        return client.read("/parcel-slots").andExpect(status().isOk());
     }
 
     private ResultActions requestParcel(Long slotId) throws Exception {
-        return mvc.perform(post("/api/v1/parcels").with(as(customer)).with(csrf())
-                .contentType(MediaType.APPLICATION_JSON).content("""
+        return client.send("/parcels", """
                         {"slotId":%d,"type":"SHIPMENT","originAddress":"Av. Siempreviva 742, Rojas",
                          "destinationAddress":"Florida 100, CABA","description":"Caja con repuestos",
                          "size":"SMALL","cashEnvelope":false,
                          "senderName":"Ana","senderPhone":"2475 40-8616",
-                         "recipientName":"Luis","recipientPhone":"11 5555-0000"}
-                        """.formatted(slotId)));
-    }
-
-    private static Long idOf(ResultActions result) throws Exception {
-        return ((Number) JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+                         "recipientName":"Luis","recipientPhone":"11 5555-0000",%s}
+                        """.formatted(slotId, PublicClient.customer(phone)));
     }
 }

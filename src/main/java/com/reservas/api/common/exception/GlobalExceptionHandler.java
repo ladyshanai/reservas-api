@@ -5,6 +5,7 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -35,6 +36,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         ProblemDetail problem = ErrorResponses.of(ex.getStatus(), ex.getMessage());
         ex.getDetails().forEach(problem::setProperty);
         return respond(problem);
+    }
+
+    /** Two requests changed the same row at once (e.g. a payment confirmed while it expired). */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    ResponseEntity<ProblemDetail> handleConcurrentChange(OptimisticLockingFailureException ex) {
+        log.warn("Cambio concurrente: {}", ex.getMessage());
+        return respond(ErrorResponses.of(HttpStatus.CONFLICT,
+                "La reserva cambió mientras la procesábamos. Probá de nuevo."));
     }
 
     @ExceptionHandler(AuthenticationException.class)

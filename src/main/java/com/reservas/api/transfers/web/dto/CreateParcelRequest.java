@@ -2,10 +2,12 @@ package com.reservas.api.transfers.web.dto;
 
 import java.math.BigDecimal;
 
+import com.reservas.api.core.booking.web.dto.CustomerRequest;
 import com.reservas.api.transfers.domain.Parcel.ParcelDetails;
 import com.reservas.api.transfers.domain.ParcelSize;
 import com.reservas.api.transfers.domain.ParcelType;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -14,6 +16,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 public record CreateParcelRequest(
+        @Valid @NotNull(message = "Tus datos son obligatorios") CustomerRequest customer,
         @NotNull(message = "La salida es obligatoria") Long slotId,
         @NotNull(message = "Indicá si es envío o retiro") ParcelType type,
         @NotBlank(message = "La dirección de origen es obligatoria") @Size(max = 200) String originAddress,

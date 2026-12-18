@@ -15,16 +15,21 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.reservas.api.TestcontainersConfiguration;
+import com.reservas.api.common.domain.PhoneNumber;
+import com.reservas.api.common.tenant.TenantContext;
 import com.reservas.api.core.company.domain.Company;
 import com.reservas.api.core.company.repository.CompanyRepository;
-import com.reservas.api.core.user.service.RegistrationService;
+import com.reservas.api.core.user.domain.Role;
+import com.reservas.api.core.user.domain.User;
+import com.reservas.api.core.user.repository.UserRepository;
 
-/** Phone + password login, session, CSRF, roles and attempt limit. */
+/** Admin phone + password login, session, CSRF and attempt limit. Customers have no account. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -43,13 +48,18 @@ class SecurityTest {
     private static final AtomicInteger SEQUENCE = new AtomicInteger(10_000);
 
     private final MockMvc mvc;
-    private final RegistrationService registration;
     private final CompanyRepository companies;
+    private final UserRepository users;
+    private final TenantContext tenantContext;
+    private final PasswordEncoder passwordEncoder;
 
-    SecurityTest(MockMvc mvc, RegistrationService registration, CompanyRepository companies) {
+    SecurityTest(MockMvc mvc, CompanyRepository companies, UserRepository users, TenantContext tenantContext,
+                 PasswordEncoder passwordEncoder) {
         this.mvc = mvc;
-        this.registration = registration;
         this.companies = companies;
+        this.users = users;
+        this.tenantContext = tenantContext;
+        this.passwordEncoder = passwordEncoder;
     }
 
     @Test
@@ -61,18 +71,18 @@ class SecurityTest {
 
     @Test
     void aSuccessfulLoginKeepsTheSessionOpen() throws Exception {
-        String phone = newCustomer(CS);
+        String phone = newAdmin(CS);
 
         MockHttpSession session = sessionOf(login(CS, phone, PASSWORD).andExpect(status().isCreated()));
 
         mvc.perform(get("/api/v1/users/me").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.role").value("CUSTOMER"));
+                .andExpect(jsonPath("$.role").value("ADMIN"));
     }
 
     @Test
     void logoutClosesTheSession() throws Exception {
-        MockHttpSession session = sessionOf(login(CS, newCustomer(CS), PASSWORD));
+        MockHttpSession session = sessionOf(login(CS, newAdmin(CS), PASSWORD));
 
         mvc.perform(delete("/api/v1/sessions/current").session(session).with(csrf()))
                 .andExpect(status().isNoContent());
@@ -82,7 +92,7 @@ class SecurityTest {
 
     @Test
     void wrongPasswordAndUnknownPhoneGiveTheSameError() throws Exception {
-        String phone = newCustomer(CS);
+        String phone = newAdmin(CS);
 
         login(CS, phone, "wrong-password")
                 .andExpect(status().isUnauthorized())
@@ -96,7 +106,7 @@ class SecurityTest {
     void aUserOfAnotherCompanyCannotLogInToCs() throws Exception {
         String otherCompany = "other-" + SEQUENCE.incrementAndGet();
         companies.save(new Company(otherCompany, "Other company"));
-        String phone = newCustomer(otherCompany);
+        String phone = newAdmin(otherCompany);
 
         login(otherCompany, phone, PASSWORD).andExpect(status().isCreated());
         login(CS, phone, PASSWORD).andExpect(status().isUnauthorized());
@@ -104,7 +114,7 @@ class SecurityTest {
 
     @Test
     void loginIsBlockedAfterFiveFailures() throws Exception {
-        String phone = newCustomer(CS);
+        String phone = newAdmin(CS);
         for (int i = 0; i < 5; i++) {
             login(CS, phone, "wrong-password-" + i).andExpect(status().isUnauthorized());
         }
@@ -117,7 +127,7 @@ class SecurityTest {
     void thePhoneIsNormalizedRegardlessOfFormat() throws Exception {
         String digits = nextPhone();
         String formatted = digits.substring(0, 4) + " " + digits.substring(4, 6) + "-" + digits.substring(6);
-        registration.registerCustomer(CS, "Formatted customer", formatted, null, PASSWORD);
+        createAdmin(CS, formatted);
 
         login(CS, digits, PASSWORD).andExpect(status().isCreated());
     }
@@ -139,37 +149,13 @@ class SecurityTest {
     }
 
     @Test
-    void aCustomerCannotAccessTheAdminArea() throws Exception {
-        MockHttpSession session = sessionOf(login(CS, newCustomer(CS), PASSWORD));
-
-        mvc.perform(get("/api/v1/admin/anything").session(session))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void signUpIgnoresASentRoleAndCreatesACustomer() throws Exception {
-        String phone = nextPhone();
+    void thereIsNoSignUpAnymore() throws Exception {
         String body = """
                 {"companySlug":"%s","name":"Intruder","phone":"%s","password":"%s","role":"ADMIN"}
-                """.formatted(CS, phone, PASSWORD);
+                """.formatted(CS, nextPhone(), PASSWORD);
 
         mvc.perform(post("/api/v1/users").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.role").value("CUSTOMER"));
-    }
-
-    @Test
-    void signUpRejectsADuplicatedPhoneAndAShortPassword() throws Exception {
-        String phone = newCustomer(CS);
-
-        mvc.perform(post("/api/v1/users").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(signUpBody(phone, PASSWORD)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value("Ya existe una cuenta con ese teléfono."));
-        mvc.perform(post("/api/v1/users").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(signUpBody(nextPhone(), "short")))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors.password").value("La contraseña debe tener entre 8 y 72 caracteres"));
+                .andExpect(status().isUnauthorized());
     }
 
     // ------------------------------------------------------------------ helpers
@@ -184,10 +170,16 @@ class SecurityTest {
         return (MockHttpSession) result.andReturn().getRequest().getSession(false);
     }
 
-    private String newCustomer(String company) {
+    private String newAdmin(String company) {
         String phone = nextPhone();
-        registration.registerCustomer(company, "Customer " + phone, phone, null, PASSWORD);
+        createAdmin(company, phone);
         return phone;
+    }
+
+    private void createAdmin(String company, String phone) {
+        Long companyId = companies.getActiveBySlug(company).getId();
+        tenantContext.runAs(companyId, () -> users.save(new User("Admin " + phone, PhoneNumber.normalize(phone),
+                null, passwordEncoder.encode(PASSWORD), Role.ADMIN)));
     }
 
     private static String nextPhone() {
@@ -198,11 +190,5 @@ class SecurityTest {
         return """
                 {"companySlug":"%s","phone":"%s","password":"%s"}
                 """.formatted(company, phone, password);
-    }
-
-    private static String signUpBody(String phone, String password) {
-        return """
-                {"companySlug":"%s","name":"Customer","phone":"%s","password":"%s"}
-                """.formatted(CS, phone, password);
     }
 }

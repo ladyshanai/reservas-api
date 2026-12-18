@@ -1,6 +1,9 @@
 package com.reservas.api.core;
 
 import static com.reservas.api.support.AuthHelper.as;
+import static com.reservas.api.support.PublicClient.codeOf;
+import static com.reservas.api.support.PublicClient.customer;
+import static com.reservas.api.support.PublicClient.longAt;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -29,6 +32,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.reservas.api.TestcontainersConfiguration;
 import com.reservas.api.common.security.AuthenticatedUser;
 import com.reservas.api.core.offering.domain.Offering;
+import com.reservas.api.support.PublicClient;
 import com.reservas.api.support.TestData;
 
 /** Carlos's panel: weekly rules, blocked days, slot cancellation and the day agenda. */
@@ -50,7 +54,8 @@ class AdminPanelTest {
     private Long companyId;
     private Offering doorToDoor;
     private AuthenticatedUser admin;
-    private AuthenticatedUser customer;
+    private PublicClient client;
+    private String phone;
     /** A day of next week, and its weekday as ISO number (1 = Monday). */
     private LocalDate day;
     private int weekday;
@@ -62,7 +67,8 @@ class AdminPanelTest {
         data.parcelOffering(companyId, doorToDoor);
         data.rate(companyId, doorToDoor, "15000.00", LocalDate.now(clock));
         admin = data.admin(companyId);
-        customer = data.customer(companyId);
+        client = PublicClient.of(mvc, data.slugOf(companyId));
+        phone = PublicClient.newPhone();
         day = LocalDate.now(clock).plusDays(7);
         weekday = day.getDayOfWeek().getValue();
     }
@@ -111,7 +117,8 @@ class AdminPanelTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.affectedBookings.length()").value(1))
                 .andExpect(jsonPath("$.affectedBookings[0].departureTime").value("05:30:00"))
-                .andExpect(jsonPath("$.affectedBookings[0].customerPhone").exists());
+                .andExpect(jsonPath("$.affectedBookings[0].customerPhone").value(phone))
+                .andExpect(jsonPath("$.affectedBookings[0].bookingCode").exists());
         mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString()).with(as(admin)))
                 .andExpect(jsonPath("$.slots[0].slot.departureTime").value("05:30:00"));
     }
@@ -154,7 +161,7 @@ class AdminPanelTest {
 
         block(day, null)
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.bookings[0].customerPhone").exists());
+                .andExpect(jsonPath("$.bookings[0].customerPhone").value(phone));
 
         send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
                 .andExpect(status().isOk());
@@ -188,19 +195,17 @@ class AdminPanelTest {
     @Test
     void cancellingASlotCancelsItsBookingsAndListsTheCustomers() throws Exception {
         Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
-        Long bookingId = book(slotId, 2);
-        Long parcelId = requestParcel(slotId);
+        String bookingCode = codeOf(book(slotId, 2));
+        String parcelCode = codeOf(requestParcel(slotId));
 
         send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.slot.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.affectedBookings.length()").value(2));
 
-        mvc.perform(get("/api/v1/bookings").with(as(customer)))
-                .andExpect(jsonPath("$[?(@.id == %d)].status".formatted(bookingId)).value("CANCELLED"));
-        mvc.perform(get("/api/v1/parcels/{id}", parcelId).with(as(customer)))
-                .andExpect(jsonPath("$.status").value("CANCELLED"));
-        mvc.perform(get("/api/v1/offerings/{id}/slots", doorToDoor.getId()).with(as(customer)))
+        client.lookUp(bookingCode, phone).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
+        client.lookUp(parcelCode, phone).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
+        client.read("/offerings/{id}/slots", doorToDoor.getId())
                 .andExpect(jsonPath("$[?(@.id == %d)]".formatted(slotId)).isEmpty());
         send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
                 .andExpect(status().isUnprocessableContent());
@@ -209,9 +214,10 @@ class AdminPanelTest {
     @Test
     void aSlotWithAParcelOnItsWayCannotBeCancelled() throws Exception {
         Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
-        Long parcelId = requestParcel(slotId);
+        ResultActions parcel = requestParcel(slotId);
+        Long parcelId = longAt(parcel, "$.parcel.id");
         send(put("/api/v1/admin/parcels/{id}/quote", parcelId), admin, "{\"price\":5000}");
-        send(patch("/api/v1/parcels/{id}", parcelId), customer, "{\"status\":\"CONFIRMED\"}");
+        client.changeStatus(codeOf(parcel), phone, "CONFIRMED").andExpect(status().isOk());
         send(patch("/api/v1/admin/parcels/{id}", parcelId), admin, "{\"status\":\"PICKED_UP\"}");
 
         send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
@@ -228,17 +234,15 @@ class AdminPanelTest {
         Long slotId = data.slot(companyId, doorToDoor, tuesday, 4).getId();
         book(slotId, 2);
         requestParcel(slotId);
-        Long tripId = idOf(send(post("/api/v1/exclusive-trips"), customer, """
-                {"date":"%s","requestedTime":"14:00","direction":"RETURN","passengers":1,
-                 "originAddress":"Ezeiza","destinationAddress":"Rojas"}""".formatted(tuesday)));
-        send(put("/api/v1/admin/exclusive-trips/{id}/quote", tripId), admin, "{\"price\":120000}");
+        Long tripId = longAt(requestTrip(tuesday), "$.exclusiveTrip.id");
 
         mvc.perform(get("/api/v1/admin/agenda").param("date", tuesday.toString()).with(as(admin)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.slots[0].offeringName").value("Puerta a puerta"))
                 .andExpect(jsonPath("$.slots[0].passengers[0].seats").value(2))
                 .andExpect(jsonPath("$.slots[0].passengers[0].originAddress").value("Av. Siempreviva 742, Rojas"))
-                .andExpect(jsonPath("$.slots[0].passengers[0].customer.phone").exists())
+                .andExpect(jsonPath("$.slots[0].passengers[0].customer.phone").value(phone))
+                .andExpect(jsonPath("$.slots[0].passengers[0].bookingCode").exists())
                 .andExpect(jsonPath("$.slots[0].parcels[0].parcel.description").value("Caja"))
                 .andExpect(jsonPath("$.exclusiveTrips[0].trip.id").value(tripId));
 
@@ -252,30 +256,27 @@ class AdminPanelTest {
     void theCompanyCanCancelAConfirmedExclusiveTripAndTheDayIsFreed() throws Exception {
         LocalDate tuesday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
         data.exclusiveOffering(companyId);
-        Long tripId = idOf(send(post("/api/v1/exclusive-trips"), customer, """
-                {"date":"%s","requestedTime":"14:00","direction":"RETURN","passengers":1,
-                 "originAddress":"Ezeiza","destinationAddress":"Rojas"}""".formatted(tuesday)));
-        send(put("/api/v1/admin/exclusive-trips/{id}/quote", tripId), admin, "{\"price\":120000}");
-        send(patch("/api/v1/exclusive-trips/{id}", tripId), customer, "{\"status\":\"CONFIRMED\"}");
+        ResultActions trip = requestTrip(tuesday);
+        Long tripId = longAt(trip, "$.exclusiveTrip.id");
 
         send(patch("/api/v1/admin/exclusive-trips/{id}", tripId), admin, "{\"status\":\"CANCELLED\"}")
                 .andExpect(jsonPath("$.trip.status").value("CANCELLED"));
-        mvc.perform(get("/api/v1/exclusive-trips/available-days").with(as(customer)))
+        client.read("/exclusive-trips/available-days")
                 .andExpect(jsonPath("$[?(@.date == '%s')]".formatted(tuesday)).isNotEmpty());
     }
 
     @Test
-    void customersCannotUseThePanel() throws Exception {
-        mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString()).with(as(customer)))
-                .andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/admin/blocked-periods").with(as(customer))).andExpect(status().isForbidden());
-        block(day, null, customer).andExpect(status().isForbidden());
-        send(patch("/api/v1/admin/slots/{id}", 1L), customer, "{\"status\":\"CANCELLED\"}")
-                .andExpect(status().isForbidden());
-        send(post("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()), customer,
-                "{\"dayOfWeek\":1,\"departureTime\":\"03:00\",\"capacity\":4}").andExpect(status().isForbidden());
-        send(put("/api/v1/admin/schedules/{id}", 1L), customer, "{\"departureTime\":\"03:00\",\"capacity\":4}")
-                .andExpect(status().isForbidden());
+    void thePanelNeedsTheAdminSession() throws Exception {
+        mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/admin/blocked-periods")).andExpect(status().isUnauthorized());
+        for (MockHttpServletRequestBuilder write : new MockHttpServletRequestBuilder[] {
+                post("/api/v1/admin/blocked-periods"),
+                patch("/api/v1/admin/slots/{id}", 1L),
+                post("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()),
+                put("/api/v1/admin/schedules/{id}", 1L)}) {
+            mvc.perform(write.with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isUnauthorized());
+        }
     }
 
     // ------------------------------------------------------------------ helpers
@@ -306,27 +307,30 @@ class AdminPanelTest {
                 .andExpect(status().isOk());
     }
 
-    private Long book(Long slotId, int seats) throws Exception {
-        return idOf(send(post("/api/v1/bookings"), customer, """
+    private ResultActions book(Long slotId, int seats) throws Exception {
+        return client.send("/bookings", """
                 {"slotId":%d,"seats":%d,"originAddress":"Av. Siempreviva 742, Rojas",
-                 "destinationAddress":"Florida 100, CABA"}""".formatted(slotId, seats))
-                .andExpect(status().isCreated()));
+                 "destinationAddress":"Florida 100, CABA",%s}""".formatted(slotId, seats, customer(phone)))
+                .andExpect(status().isCreated());
     }
 
-    private Long requestParcel(Long slotId) throws Exception {
-        return idOf(send(post("/api/v1/parcels"), customer, """
+    private ResultActions requestParcel(Long slotId) throws Exception {
+        return client.send("/parcels", """
                 {"slotId":%d,"type":"SHIPMENT","originAddress":"A 1","destinationAddress":"B 2",
                  "description":"Caja","size":"SMALL","cashEnvelope":false,"senderName":"Ana",
-                 "senderPhone":"2475408616","recipientName":"Luis","recipientPhone":"1155550000"}"""
-                .formatted(slotId)).andExpect(status().isCreated()));
+                 "senderPhone":"2475408616","recipientName":"Luis","recipientPhone":"1155550000",%s}"""
+                .formatted(slotId, customer(phone))).andExpect(status().isCreated());
+    }
+
+    private ResultActions requestTrip(LocalDate date) throws Exception {
+        return client.send("/exclusive-trips", """
+                {"date":"%s","requestedTime":"14:00","direction":"RETURN","passengers":1,
+                 "originAddress":"Ezeiza","destinationAddress":"Rojas",%s}""".formatted(date, customer(phone)))
+                .andExpect(status().isCreated());
     }
 
     private ResultActions block(LocalDate date, Long offeringId) throws Exception {
-        return block(date, offeringId, admin);
-    }
-
-    private ResultActions block(LocalDate date, Long offeringId, AuthenticatedUser user) throws Exception {
-        return send(post("/api/v1/admin/blocked-periods"), user,
+        return send(post("/api/v1/admin/blocked-periods"), admin,
                 "{\"startDate\":\"%s\",\"endDate\":\"%s\",\"reason\":\"Feriado\",\"offeringId\":%s}"
                         .formatted(date, date, offeringId));
     }

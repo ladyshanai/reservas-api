@@ -1,6 +1,7 @@
 package com.reservas.api.support;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.UUID;
@@ -28,6 +29,9 @@ import com.reservas.api.core.user.repository.UserRepository;
 @TestComponent
 public class TestData {
 
+    /** Price per trip of {@link #exclusiveOffering(Long)}. */
+    public static final String EXCLUSIVE_PRICE = "90000.00";
+
     private final TenantContext tenantContext;
     private final CompanyRepository companies;
     private final OfferingRepository offerings;
@@ -35,10 +39,11 @@ public class TestData {
     private final SlotRepository slots;
     private final RateRepository rates;
     private final JdbcTemplate jdbc;
+    private final Clock clock;
 
     public TestData(TenantContext tenantContext, CompanyRepository companies, OfferingRepository offerings,
                     UserRepository users, SlotRepository slots, RateRepository rates,
-                    JdbcTemplate jdbc) {
+                    JdbcTemplate jdbc, Clock clock) {
         this.tenantContext = tenantContext;
         this.companies = companies;
         this.offerings = offerings;
@@ -46,6 +51,7 @@ public class TestData {
         this.slots = slots;
         this.rates = rates;
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     public Long newCompany() {
@@ -66,10 +72,14 @@ public class TestData {
         return parcel;
     }
 
-    /** On-request exclusive offering enabled on Tuesday, Thursday, Saturday and Sunday for up to 4 passengers. */
+    /**
+     * Fixed-price exclusive offering (90000 per trip since a month ago) enabled on Tuesday, Thursday,
+     * Saturday and Sunday for up to 4 passengers.
+     */
     public Offering exclusiveOffering(Long companyId) {
         Offering exclusive = tenantContext.runAs(companyId, () -> offerings.save(
-                new Offering("EXCLUSIVE", "Viaje exclusivo", BusinessModule.TRANSFERS, PricingMode.QUOTED)));
+                new Offering("EXCLUSIVE", "Viaje exclusivo", BusinessModule.TRANSFERS, PricingMode.FIXED)));
+        rate(companyId, exclusive, EXCLUSIVE_PRICE, LocalDate.now(clock).minusDays(30));
         for (int day : new int[] {2, 4, 6, 7}) {
             jdbc.update("INSERT INTO offering_schedule (company_id, offering_id, day_of_week, capacity)"
                     + " VALUES (?, ?, ?, 4)", companyId, exclusive.getId(), day);
@@ -82,12 +92,15 @@ public class TestData {
                 companyId, date, date);
     }
 
-    public AuthenticatedUser customer(Long companyId) {
-        return user(companyId, Role.CUSTOMER);
+    public AuthenticatedUser admin(Long companyId) {
+        String phone = "11" + String.format("%08d", (int) (Math.random() * 100_000_000));
+        User user = tenantContext.runAs(companyId, () -> users.save(
+                new User("Test admin", phone, null, "test-hash", Role.ADMIN)));
+        return new AuthenticatedUser(user.getId(), companyId, user.getName(), Role.ADMIN.name());
     }
 
-    public AuthenticatedUser admin(Long companyId) {
-        return user(companyId, Role.ADMIN);
+    public String slugOf(Long companyId) {
+        return jdbc.queryForObject("SELECT slug FROM company WHERE id = ?", String.class, companyId);
     }
 
     public Slot slot(Long companyId, Offering offering, LocalDate date, int capacity) {
@@ -96,13 +109,11 @@ public class TestData {
     }
 
     public void rate(Long companyId, Offering offering, String amount, LocalDate validFrom) {
-        tenantContext.runAs(companyId, () -> rates.save(new Rate(offering, new BigDecimal(amount), validFrom)));
+        rate(companyId, offering, Rate.STANDARD, amount, validFrom);
     }
 
-    private AuthenticatedUser user(Long companyId, Role role) {
-        String phone = "11" + String.format("%08d", (int) (Math.random() * 100_000_000));
-        User user = tenantContext.runAs(companyId, () -> users.save(
-                new User("Test " + role, phone, null, "test-hash", role)));
-        return new AuthenticatedUser(user.getId(), companyId, user.getName(), role.name());
+    public void rate(Long companyId, Offering offering, String variant, String amount, LocalDate validFrom) {
+        tenantContext.runAs(companyId, () -> rates.save(
+                new Rate(offering, variant, new BigDecimal(amount), validFrom)));
     }
 }

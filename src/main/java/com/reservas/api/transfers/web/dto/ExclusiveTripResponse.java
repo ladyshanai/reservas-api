@@ -9,14 +9,15 @@ import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.transfers.domain.ExclusiveTrip;
 import com.reservas.api.transfers.domain.TripDirection;
 
-public record ExclusiveTripResponse(Long id, Long bookingId, BookingStatus status, LocalDate date,
+public record ExclusiveTripResponse(Long id, Long bookingId, String bookingCode, BookingStatus status, LocalDate date,
                                     LocalTime requestedTime, LocalTime agreedTime, TripDirection direction,
                                     String originAddress, String destinationAddress, int passengers,
                                     String flightCode, BigDecimal quotedPrice) {
 
     public static ExclusiveTripResponse from(ExclusiveTrip trip) {
         Booking booking = trip.getBooking();
-        return new ExclusiveTripResponse(trip.getId(), booking.getId(), booking.getStatus(), booking.getDate(),
+        return new ExclusiveTripResponse(trip.getId(), booking.getId(), booking.getCode(), booking.getStatus(),
+                booking.getDate(),
                 trip.getRequestedTime(), trip.getAgreedTime(), trip.getDirection(), trip.getOriginAddress(),
                 trip.getDestinationAddress(), trip.getPassengers(), trip.getFlightCode(),
                 booking.getAppliedPrice());

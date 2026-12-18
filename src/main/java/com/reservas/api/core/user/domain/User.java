@@ -3,6 +3,7 @@ package com.reservas.api.core.user.domain;
 import java.time.Instant;
 import java.util.Objects;
 
+import com.reservas.api.common.domain.PhoneNumber;
 import com.reservas.api.common.persistence.TenantEntity;
 
 import jakarta.persistence.Column;
@@ -11,7 +12,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 
-/** Customer or administrator of a company. Only the password hash is stored. */
+/** Administrator of a company (customers book without an account). Only the password hash is stored. */
 @Entity
 @Table(name = "users")
 public class User extends TenantEntity {

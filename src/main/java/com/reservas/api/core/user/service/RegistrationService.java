@@ -4,15 +4,15 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import com.reservas.api.common.domain.PhoneNumber;
 import com.reservas.api.common.exception.ConflictException;
 import com.reservas.api.common.tenant.TenantContext;
 import com.reservas.api.core.company.repository.CompanyRepository;
-import com.reservas.api.core.user.domain.PhoneNumber;
 import com.reservas.api.core.user.domain.Role;
 import com.reservas.api.core.user.domain.User;
 import com.reservas.api.core.user.repository.UserRepository;
 
-/** Creates users. From the outside only customers can be created. */
+/** Creates admin accounts at startup. Customers have no account and nothing here is exposed through the API. */
 @Service
 public class RegistrationService {
 
@@ -31,12 +31,7 @@ public class RegistrationService {
         this.passwordEncoder = passwordEncoder;
     }
 
-    public User registerCustomer(String companySlug, String name, String phone, String email, String password) {
-        return register(companySlug, name, phone, email, password, Role.CUSTOMER);
-    }
-
-    /** Internal use only (application startup), never exposed through the API. */
-    User register(String companySlug, String name, String phone, String email, String password, Role role) {
+    User registerAdmin(String companySlug, String name, String phone, String email, String password) {
         Long companyId = companies.getActiveBySlug(companySlug).getId();
         String normalizedPhone = PhoneNumber.normalize(phone);
         String cleanEmail = (email == null || email.isBlank()) ? null : email.trim();
@@ -47,7 +42,7 @@ public class RegistrationService {
             }
             try {
                 return users.saveAndFlush(new User(name.trim(), normalizedPhone, cleanEmail,
-                        passwordEncoder.encode(password), role));
+                        passwordEncoder.encode(password), Role.ADMIN));
             } catch (DataIntegrityViolationException e) {
                 // Two simultaneous registrations with the same phone: the database enforces uniqueness.
                 throw new ConflictException(PHONE_TAKEN);

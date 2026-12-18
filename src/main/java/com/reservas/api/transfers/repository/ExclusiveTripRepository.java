@@ -15,21 +15,18 @@ import com.reservas.api.transfers.domain.ExclusiveTrip;
 public interface ExclusiveTripRepository extends JpaRepository<ExclusiveTrip, Long> {
 
     @EntityGraph(attributePaths = {"booking", "booking.offering"})
-    List<ExclusiveTrip> findByBookingUserIdOrderByIdDesc(Long userId);
+    Optional<ExclusiveTrip> findByBookingId(Long bookingId);
 
     @EntityGraph(attributePaths = {"booking", "booking.offering"})
-    Optional<ExclusiveTrip> findByIdAndBookingUserId(Long id, Long userId);
-
-    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.user"})
     List<ExclusiveTrip> findByBookingStatusOrderByBookingDateAscIdAsc(BookingStatus status);
 
-    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.user"})
+    @EntityGraph(attributePaths = {"booking", "booking.offering"})
     List<ExclusiveTrip> findAllByOrderByBookingDateAscIdAsc();
 
-    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.user"})
+    @EntityGraph(attributePaths = {"booking", "booking.offering"})
     Optional<ExclusiveTrip> findWithCustomerById(Long id);
 
-    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.user"})
+    @EntityGraph(attributePaths = {"booking", "booking.offering"})
     List<ExclusiveTrip> findByBookingDateAndBookingStatusInOrderById(LocalDate date, Collection<BookingStatus> statuses);
 
     boolean existsByConfirmedDate(LocalDate date);

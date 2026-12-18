@@ -66,6 +66,16 @@ app:
     days-ahead: 60
     # Generación diaria automática (02:00, hora de Argentina).
     generation-cron: "0 0 2 * * *"
+  bookings:
+    # Máximo de reservas por día (todas las solicitudes, canceladas incluidas) por teléfono y por IP.
+    daily-limit: 4
+  payments:
+    # simulated: pago de prueba que siempre se aprueba (hasta integrar Mercado Pago).
+    provider: ${PAYMENTS_PROVIDER:simulated}
+    # Minutos que una reserva sin pagar guarda sus lugares (o el día) antes de vencer.
+    pending-minutes: 30
+    # Revisión de reservas vencidas, cada minuto.
+    expiry-cron: "0 * * * * *"
   storage:
     # Carpeta de las fotos de paquetes. La app la crea si no existe. Nunca se sirve como archivos públicos.
     photos-dir: ${PHOTOS_DIR:./data/photos}

@@ -1,6 +1,5 @@
 package com.reservas.api.core.rate;
 
-import static com.reservas.api.support.AuthHelper.as;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -17,11 +16,11 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.reservas.api.TestcontainersConfiguration;
-import com.reservas.api.common.security.AuthenticatedUser;
 import com.reservas.api.core.offering.domain.Offering;
+import com.reservas.api.support.PublicClient;
 import com.reservas.api.support.TestData;
 
-/** Customer view of the rates: GET /api/v1/offerings/{id}/rates. */
+/** Public view of the rates (no account): GET /api/v1/public/companies/{slug}/offerings/{id}/rates. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import({TestcontainersConfiguration.class, TestData.class})
@@ -40,14 +39,14 @@ class OfferingRatesTest {
     private LocalDate today;
     private Long companyId;
     private Offering offering;
-    private AuthenticatedUser customer;
+    private PublicClient client;
 
     @BeforeEach
     void setUp() {
         today = LocalDate.now(clock);
         companyId = data.newCompany();
         offering = data.fixedPriceOffering(companyId);
-        customer = data.customer(companyId);
+        client = PublicClient.of(mvc, data.slugOf(companyId));
     }
 
     @Test
@@ -56,9 +55,10 @@ class OfferingRatesTest {
         data.rate(companyId, offering, "10000.00", today.minusDays(5));
         data.rate(companyId, offering, "12000.00", today.plusDays(10));
 
-        mvc.perform(get("/api/v1/offerings/{id}/rates", offering.getId()).with(as(customer)))
+        client.read("/offerings/{id}/rates", offering.getId())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].variant").value("STANDARD"))
                 .andExpect(jsonPath("$[0].amount").value(10000.00))
                 .andExpect(jsonPath("$[0].validFrom").value(today.minusDays(5).toString()))
                 .andExpect(jsonPath("$[0].currency").value("ARS"))
@@ -72,18 +72,31 @@ class OfferingRatesTest {
         data.rate(companyId, offering, "10000.00", today.minusDays(5));
         data.rate(companyId, offering, "11000.00", today);
 
-        mvc.perform(get("/api/v1/offerings/{id}/rates", offering.getId()).with(as(customer)))
+        client.read("/offerings/{id}/rates", offering.getId())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].amount").value(11000.00));
     }
 
     @Test
-    void quotedOfferingsHaveNoRates() throws Exception {
-        Offering exclusive = data.exclusiveOffering(companyId);
-
-        mvc.perform(get("/api/v1/offerings/{id}/rates", exclusive.getId()).with(as(customer)))
+    void anOfferingWithoutRatesHasAnEmptyList() throws Exception {
+        client.read("/offerings/{id}/rates", offering.getId())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void parcelsHaveABasePricePerSize() throws Exception {
+        Offering parcel = data.parcelOffering(companyId, offering);
+        data.rate(companyId, parcel, "SMALL", "3000.00", today.minusDays(10));
+        data.rate(companyId, parcel, "SMALL", "3500.00", today.minusDays(2));
+        data.rate(companyId, parcel, "LARGE", "9000.00", today.plusDays(3));
+
+        client.read("/offerings/{id}/rates", parcel.getId())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].variant").value("SMALL"))
+                .andExpect(jsonPath("$[0].amount").value(3500.00))
+                .andExpect(jsonPath("$[1].variant").value("LARGE"))
+                .andExpect(jsonPath("$[1].validFrom").value(today.plusDays(3).toString()));
     }
 
     @Test
@@ -92,13 +105,13 @@ class OfferingRatesTest {
         Offering otherOffering = data.fixedPriceOffering(otherCompany);
         data.rate(otherCompany, otherOffering, "10000.00", today);
 
-        mvc.perform(get("/api/v1/offerings/{id}/rates", otherOffering.getId()).with(as(customer)))
+        client.read("/offerings/{id}/rates", otherOffering.getId())
                 .andExpect(status().isNotFound());
     }
 
     @Test
-    void requiresASession() throws Exception {
-        mvc.perform(get("/api/v1/offerings/{id}/rates", offering.getId()))
-                .andExpect(status().isUnauthorized());
+    void isPublicButOnlyForReading() throws Exception {
+        client.read("/offerings/{id}/rates", offering.getId()).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/offerings/{id}/rates", offering.getId())).andExpect(status().isUnauthorized());
     }
 }

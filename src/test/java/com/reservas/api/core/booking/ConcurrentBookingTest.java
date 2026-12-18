@@ -17,14 +17,16 @@ import org.springframework.context.annotation.Import;
 
 import com.reservas.api.TestcontainersConfiguration;
 import com.reservas.api.common.exception.BusinessRuleException;
-import com.reservas.api.common.security.AuthenticatedUser;
 import com.reservas.api.common.tenant.TenantContext;
+import com.reservas.api.core.booking.domain.Customer;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.repository.SlotRepository;
+import com.reservas.api.support.PublicClient;
 import com.reservas.api.support.TestData;
 import com.reservas.api.transfers.service.DoorToDoorBookingService;
 import com.reservas.api.transfers.service.DoorToDoorBookingService.DoorToDoorBooking;
+import com.reservas.api.transfers.service.NewBooking;
 
 /** Six customers try to book a 4-seat slot at the same time: exactly four must succeed. */
 @SpringBootTest
@@ -58,19 +60,19 @@ class ConcurrentBookingTest {
         Offering offering = data.fixedPriceOffering(companyId);
         Slot slot = data.slot(companyId, offering, LocalDate.now(clock).plusDays(7), CAPACITY);
         data.rate(companyId, offering, "15000.00", LocalDate.now(clock));
-        List<AuthenticatedUser> customers = new ArrayList<>();
+        List<NewBooking> customers = new ArrayList<>();
         for (int i = 0; i < CUSTOMERS; i++) {
-            customers.add(data.customer(companyId));
+            customers.add(new NewBooking(new Customer("Cliente " + i, PublicClient.newPhone(), null), "10.1.0." + i));
         }
 
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(CUSTOMERS);
         List<Future<Boolean>> results = new ArrayList<>();
-        for (AuthenticatedUser customer : customers) {
+        for (NewBooking customer : customers) {
             results.add(pool.submit(() -> {
                 start.await();
                 try {
-                    tenantContext.runAs(companyId, () -> bookingService.book(customer.userId(),
+                    tenantContext.runAs(companyId, () -> bookingService.book(customer,
                             new DoorToDoorBooking(slot.getId(), 1, "Origen 123", "Destino 456", null)));
                     return true;
                 } catch (BusinessRuleException e) {

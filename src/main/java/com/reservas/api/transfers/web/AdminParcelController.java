@@ -2,6 +2,10 @@ package com.reservas.api.transfers.web;
 
 import java.util.List;
 
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.transfers.service.AdminParcelService;
+import com.reservas.api.transfers.service.ParcelPhotoService;
+import com.reservas.api.transfers.service.ParcelPhotoService.PhotoFile;
 import com.reservas.api.transfers.web.dto.AdminParcelResponse;
 import com.reservas.api.transfers.web.dto.QuoteParcelRequest;
 import com.reservas.api.transfers.web.dto.UpdateStatusRequest;
@@ -25,9 +31,11 @@ import jakarta.validation.Valid;
 public class AdminParcelController {
 
     private final AdminParcelService parcelService;
+    private final ParcelPhotoService photoService;
 
-    public AdminParcelController(AdminParcelService parcelService) {
+    public AdminParcelController(AdminParcelService parcelService, ParcelPhotoService photoService) {
         this.parcelService = parcelService;
+        this.photoService = photoService;
     }
 
     @GetMapping
@@ -49,5 +57,16 @@ public class AdminParcelController {
     public AdminParcelResponse changeStatus(@PathVariable Long parcelId,
                                             @Valid @RequestBody UpdateStatusRequest request) {
         return AdminParcelResponse.from(parcelService.changeStatus(parcelId, request.status()));
+    }
+
+    /** Photos the customer uploaded. Never cached by shared caches. */
+    @GetMapping("/{parcelId}/photos/{photoId}")
+    public ResponseEntity<byte[]> photo(@PathVariable Long parcelId, @PathVariable Long photoId) {
+        PhotoFile file = photoService.load(parcelId, photoId);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(file.contentType()))
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .body(file.content());
     }
 }

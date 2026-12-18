@@ -2,17 +2,19 @@ package com.reservas.api.core.user.service;
 
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import com.reservas.api.common.domain.PhoneNumber;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.exception.InvalidCredentialsException;
 import com.reservas.api.common.exception.TooManyAttemptsException;
+import com.reservas.api.common.security.AttemptLimitConfig;
+import com.reservas.api.common.security.AttemptLimiter;
 import com.reservas.api.common.security.AuthenticatedUser;
-import com.reservas.api.common.security.LoginAttemptLimiter;
 import com.reservas.api.common.tenant.TenantContext;
 import com.reservas.api.core.company.repository.CompanyRepository;
-import com.reservas.api.core.user.domain.PhoneNumber;
 import com.reservas.api.core.user.domain.User;
 import com.reservas.api.core.user.repository.UserRepository;
 
@@ -24,12 +26,13 @@ public class AuthenticationService {
     private final UserRepository users;
     private final TenantContext tenantContext;
     private final PasswordEncoder passwordEncoder;
-    private final LoginAttemptLimiter attemptLimiter;
+    private final AttemptLimiter attemptLimiter;
     /** Compared even when the user does not exist, so response time does not reveal it. */
     private final String dummyHash;
 
     public AuthenticationService(CompanyRepository companies, UserRepository users, TenantContext tenantContext,
-                                 PasswordEncoder passwordEncoder, LoginAttemptLimiter attemptLimiter) {
+                                 PasswordEncoder passwordEncoder,
+                                 @Qualifier(AttemptLimitConfig.LOGIN) AttemptLimiter attemptLimiter) {
         this.companies = companies;
         this.users = users;
         this.tenantContext = tenantContext;

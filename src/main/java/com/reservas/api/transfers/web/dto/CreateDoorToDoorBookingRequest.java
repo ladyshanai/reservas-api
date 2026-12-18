@@ -1,7 +1,9 @@
 package com.reservas.api.transfers.web.dto;
 
+import com.reservas.api.core.booking.web.dto.CustomerRequest;
 import com.reservas.api.transfers.service.DoorToDoorBookingService.DoorToDoorBooking;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -10,6 +12,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public record CreateDoorToDoorBookingRequest(
+        @Valid @NotNull(message = "Tus datos son obligatorios") CustomerRequest customer,
         @NotNull(message = "La salida es obligatoria") Long slotId,
         @NotNull(message = "La cantidad de lugares es obligatoria")
         @Min(value = 1, message = "Debe reservar al menos 1 lugar")

@@ -1,5 +1,6 @@
 package com.reservas.api.transfers.service;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -11,19 +12,20 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.exception.ConflictException;
-import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.core.booking.repository.BookingRepository;
+import com.reservas.api.core.booking.service.BookingIntake;
+import com.reservas.api.core.booking.service.PaymentDeadline;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.repository.OfferingRepository;
-import com.reservas.api.core.user.repository.UserRepository;
+import com.reservas.api.core.rate.service.RateService;
 import com.reservas.api.transfers.domain.ExclusiveTrip;
 import com.reservas.api.transfers.domain.ExclusiveTrip.TripDetails;
 import com.reservas.api.transfers.repository.ExclusiveTripRepository;
 import com.reservas.api.transfers.service.ExclusiveTripCalendar.AvailableDay;
 
-/** Customer side of exclusive trips: free days, request, answer the quote, cancel. */
+/** Customer side of exclusive trips: free days, book at the fixed price (the day becomes taken), cancel. */
 @Service
 public class ExclusiveTripService {
 
@@ -33,18 +35,23 @@ public class ExclusiveTripService {
     private final ExclusiveTripRepository trips;
     private final BookingRepository bookings;
     private final OfferingRepository offerings;
-    private final UserRepository users;
+    private final BookingIntake intake;
     private final ExclusiveTripCalendar calendar;
+    private final RateService rates;
+    private final PaymentDeadline deadline;
     private final Clock clock;
 
     public ExclusiveTripService(ExclusiveTripRepository trips, BookingRepository bookings,
-                                OfferingRepository offerings, UserRepository users,
-                                ExclusiveTripCalendar calendar, Clock clock) {
+                                OfferingRepository offerings, BookingIntake intake,
+                                ExclusiveTripCalendar calendar, RateService rates, PaymentDeadline deadline,
+                                Clock clock) {
         this.trips = trips;
         this.bookings = bookings;
         this.offerings = offerings;
-        this.users = users;
+        this.intake = intake;
         this.calendar = calendar;
+        this.rates = rates;
+        this.deadline = deadline;
         this.clock = clock;
     }
 
@@ -53,62 +60,36 @@ public class ExclusiveTripService {
         return calendar.availableDays(offering(), from, to);
     }
 
+    /** Price per trip: the rate in force on the trip date. The day is held while the customer pays. */
     @Transactional
-    public ExclusiveTrip request(Long userId, TripDetails details) {
+    public CustomerBooking book(NewBooking newBooking, TripDetails details) {
         Offering offering = offering();
         calendar.requireAvailable(offering, details.date(), details.passengers());
-        Booking booking = bookings.save(Booking.requestedOn(users.getReferenceById(userId), offering, details.date()));
-        return trips.save(new ExclusiveTrip(booking, details));
-    }
-
-    @Transactional(readOnly = true)
-    public List<ExclusiveTrip> listOwn(Long userId) {
-        return trips.findByBookingUserIdOrderByIdDesc(userId);
-    }
-
-    @Transactional(readOnly = true)
-    public ExclusiveTrip getOwn(Long tripId, Long userId) {
-        return findOwn(tripId, userId);
-    }
-
-    /** The customer accepts (CONFIRMED) or rejects (REJECTED) the quote, or cancels (CANCELLED). */
-    @Transactional
-    public ExclusiveTrip changeStatus(Long tripId, Long userId, BookingStatus newStatus) {
-        ExclusiveTrip trip = findOwn(tripId, userId);
-        switch (newStatus) {
-            case CONFIRMED -> confirm(trip);
-            case REJECTED -> trip.reject();
-            case CANCELLED -> {
-                if (!trip.departure().isAfter(LocalDateTime.now(clock))) {
-                    throw new BusinessRuleException("El viaje ya empezó: no se puede cancelar.");
-                }
-                trip.cancel();
-            }
-            default -> throw new BusinessRuleException("Solo se puede aceptar o rechazar la cotización, o cancelar.");
-        }
-        return trip;
-    }
-
-    private void confirm(ExclusiveTrip trip) {
-        if (!trip.departure().isAfter(LocalDateTime.now(clock))) {
-            throw new BusinessRuleException("La fecha del viaje ya pasó.");
-        }
-        calendar.requireNotTaken(trip.getBooking().getDate());
-        trip.confirm();
+        BigDecimal price = rates.priceOn(offering.getId(), details.date());
+        String code = intake.admit(newBooking.customer(), newBooking.clientIp());
+        Booking booking = bookings.save(
+                Booking.awaitingPaymentOn(code, newBooking.customer(), offering, details.date(), price,
+                        deadline.fromNow()));
         try {
-            trips.saveAndFlush(trip);
+            return CustomerBooking.of(trips.saveAndFlush(new ExclusiveTrip(booking, details)));
         } catch (DataIntegrityViolationException e) {
-            // Another customer confirmed the same day at the same time: the database kept only one.
+            // Another customer booked the same day at the same time: the database kept only one.
             throw new ConflictException("Ese día ya tiene un viaje exclusivo confirmado.");
         }
     }
 
-    private Offering offering() {
-        return offerings.getActiveByCode(EXCLUSIVE_OFFERING_CODE);
+    /** The customer can only cancel. Runs inside the caller's transaction (see CustomerBookingService). */
+    void changeStatus(ExclusiveTrip trip, BookingStatus newStatus) {
+        if (newStatus != BookingStatus.CANCELLED) {
+            throw new BusinessRuleException("Solo se puede cancelar la reserva.");
+        }
+        if (!trip.departure().isAfter(LocalDateTime.now(clock))) {
+            throw new BusinessRuleException("El viaje ya empezó: no se puede cancelar.");
+        }
+        trip.cancel();
     }
 
-    private ExclusiveTrip findOwn(Long tripId, Long userId) {
-        return trips.findByIdAndBookingUserId(tripId, userId)
-                .orElseThrow(() -> new NotFoundException("El viaje no existe."));
+    private Offering offering() {
+        return offerings.getActiveByCode(EXCLUSIVE_OFFERING_CODE);
     }
 }

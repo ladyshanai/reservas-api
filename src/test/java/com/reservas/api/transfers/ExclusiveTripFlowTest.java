@@ -1,11 +1,14 @@
 package com.reservas.api.transfers;
 
 import static com.reservas.api.support.AuthHelper.as;
+import static com.reservas.api.support.PublicClient.codeOf;
+import static com.reservas.api.support.PublicClient.customer;
+import static com.reservas.api.support.PublicClient.longAt;
+import static com.reservas.api.support.PublicClient.newPhone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -26,19 +29,17 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
-import com.jayway.jsonpath.JsonPath;
 import com.reservas.api.TestcontainersConfiguration;
-import com.reservas.api.common.exception.ConflictException;
 import com.reservas.api.common.security.AuthenticatedUser;
-import com.reservas.api.common.tenant.TenantContext;
-import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.core.offering.domain.Offering;
+import com.reservas.api.support.PublicClient;
 import com.reservas.api.support.TestData;
-import com.reservas.api.transfers.service.ExclusiveTripService;
 
-/** Exclusive trips: calendar from data, quote with agreed time, one confirmed trip per day. */
+/** Exclusive trips without an account: calendar from data, fixed price per trip, one trip per day. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import({TestcontainersConfiguration.class, TestData.class})
@@ -47,64 +48,79 @@ class ExclusiveTripFlowTest {
     private final MockMvc mvc;
     private final TestData data;
     private final Clock clock;
-    private final TenantContext tenantContext;
-    private final ExclusiveTripService tripService;
+    private final JdbcTemplate jdbc;
 
-    ExclusiveTripFlowTest(MockMvc mvc,
-                          TestData data,
-                          Clock clock,
-                          TenantContext tenantContext,
-                          ExclusiveTripService tripService) {
+    ExclusiveTripFlowTest(MockMvc mvc, TestData data, Clock clock, JdbcTemplate jdbc) {
         this.mvc = mvc;
         this.data = data;
         this.clock = clock;
-        this.tenantContext = tenantContext;
-        this.tripService = tripService;
+        this.jdbc = jdbc;
     }
 
     private Long companyId;
-    private AuthenticatedUser customer;
+    private Offering exclusive;
+    private PublicClient client;
     private AuthenticatedUser admin;
     private LocalDate nextTuesday;
 
     @BeforeEach
     void setUp() {
         companyId = data.newCompany();
-        data.exclusiveOffering(companyId);
-        customer = data.customer(companyId);
+        exclusive = data.exclusiveOffering(companyId);
+        client = PublicClient.of(mvc, data.slugOf(companyId));
         admin = data.admin(companyId);
         nextTuesday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
     }
 
     @Test
-    void fullFlowAndTheDayBecomesTaken() throws Exception {
-        availableDays(customer)
+    void bookingIsConfirmedOncePaidAtTheFixedPriceAndTakesTheDay() throws Exception {
+        availableDays(client)
                 .andExpect(jsonPath("$[?(@.date == '%s')].maxPassengers".formatted(nextTuesday)).value(4))
                 .andExpect(jsonPath("$[?(@.date == '%s')]".formatted(nextTuesday.plusDays(1))).isEmpty());
 
-        Long tripId = idOf(request(customer, nextTuesday, 2)
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("REQUESTED"))
-                .andExpect(jsonPath("$.flightCode").value("AR1234")));
-        quote(admin, tripId, "{\"price\":95000,\"agreedTime\":\"10:30\"}")
-                .andExpect(jsonPath("$.trip.status").value("QUOTED"))
-                .andExpect(jsonPath("$.trip.agreedTime").value("10:30:00"))
-                .andExpect(jsonPath("$.customer.name").exists());
-        customerStatus(customer, tripId, "CONFIRMED").andExpect(jsonPath("$.status").value("CONFIRMED"));
+        Trip trip = book(client, nextTuesday, 2);
+        client.pay(trip.code(), trip.phone()).andExpect(jsonPath("$.status").value("CONFIRMED"));
+        client.lookUp(trip.code(), trip.phone())
+                .andExpect(jsonPath("$.kind").value("EXCLUSIVE_TRIP"))
+                .andExpect(jsonPath("$.booking.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.booking.appliedPrice").value(90000))
+                .andExpect(jsonPath("$.exclusiveTrip.requestedTime").value("08:00:00"));
 
-        availableDays(customer).andExpect(jsonPath("$[?(@.date == '%s')]".formatted(nextTuesday)).isEmpty());
-        request(data.customer(companyId), nextTuesday, 1)
+        availableDays(client).andExpect(jsonPath("$[?(@.date == '%s')]".formatted(nextTuesday)).isEmpty());
+        send(client, nextTuesday, 1, newPhone())
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail").value("Ese día ya tiene un viaje exclusivo confirmado."));
 
-        adminStatus(tripId, "COMPLETED").andExpect(jsonPath("$.trip.status").value("COMPLETED"));
+        adminStatus(trip, "COMPLETED").andExpect(jsonPath("$.trip.status").value("COMPLETED"));
     }
 
     @Test
-    void withoutATimeTheQuoteConfirmsTheRequestedOne() throws Exception {
-        Long tripId = idOf(request(customer, nextTuesday, 1));
+    void theBookingAnswersWithItsCodeAndDetails() throws Exception {
+        send(client, nextTuesday, 2, newPhone())
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.kind").value("EXCLUSIVE_TRIP"))
+                .andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"))
+                .andExpect(jsonPath("$.booking.paymentDueAt").isNotEmpty())
+                .andExpect(jsonPath("$.booking.appliedPrice").value(90000))
+                .andExpect(jsonPath("$.exclusiveTrip.flightCode").value("AR1234"));
+    }
 
-        quote(admin, tripId, "{\"price\":80000}").andExpect(jsonPath("$.trip.agreedTime").value("08:00:00"));
+    @Test
+    void thePriceIsTheRateInForceOnTheTripDateWhateverThePassengers() throws Exception {
+        LocalDate weekAfter = nextTuesday.plusWeeks(1);
+        data.rate(companyId, exclusive, "120000.00", nextTuesday.plusDays(1));
+
+        send(client, nextTuesday, 4, newPhone()).andExpect(jsonPath("$.booking.appliedPrice").value(90000));
+        send(client, weekAfter, 1, newPhone()).andExpect(jsonPath("$.booking.appliedPrice").value(120000));
+    }
+
+    @Test
+    void withoutAPriceItCannotBeBooked() throws Exception {
+        jdbc.update("DELETE FROM rate WHERE offering_id = ?", exclusive.getId());
+
+        send(client, nextTuesday, 1, newPhone())
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("El servicio no tiene un precio vigente."));
     }
 
     @Test
@@ -113,128 +129,103 @@ class ExclusiveTripFlowTest {
         LocalDate nextThursday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.THURSDAY));
         data.blockDay(companyId, nextThursday);
 
-        request(customer, nextMonday, 1).andExpect(status().isUnprocessableContent())
+        send(client, nextMonday, 1, newPhone()).andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail").value("El viaje exclusivo no está disponible ese día de la semana."));
-        request(customer, nextThursday, 1).andExpect(status().isUnprocessableContent())
+        send(client, nextThursday, 1, newPhone()).andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail").value("Ese día no está disponible."));
-        request(customer, nextTuesday, 5).andExpect(status().isUnprocessableContent())
+        send(client, nextTuesday, 5, newPhone()).andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail").value("El viaje exclusivo admite hasta 4 pasajeros."));
-        request(customer, LocalDate.now(clock), 1).andExpect(status().isUnprocessableContent());
-        availableDays(customer).andExpect(jsonPath("$[?(@.date == '%s')]".formatted(nextThursday)).isEmpty());
+        send(client, LocalDate.now(clock), 1, newPhone()).andExpect(status().isUnprocessableContent());
+        availableDays(client).andExpect(jsonPath("$[?(@.date == '%s')]".formatted(nextThursday)).isEmpty());
     }
 
     @Test
     void cancellingFreesTheDay() throws Exception {
-        Long tripId = confirmedTrip(customer, nextTuesday);
+        Trip trip = book(client, nextTuesday, 1);
 
-        customerStatus(customer, tripId, "CANCELLED").andExpect(jsonPath("$.status").value("CANCELLED"));
+        client.changeStatus(trip.code(), trip.phone(), "CANCELLED")
+                .andExpect(jsonPath("$.booking.status").value("CANCELLED"));
 
-        request(data.customer(companyId), nextTuesday, 1).andExpect(status().isCreated());
+        send(client, nextTuesday, 1, newPhone()).andExpect(status().isCreated());
     }
 
     @Test
-    void invalidStepsAreRejected() throws Exception {
-        Long tripId = idOf(request(customer, nextTuesday, 1));
+    void theCustomerCanOnlyCancelAndTheCompanyCannotQuote() throws Exception {
+        Trip trip = book(client, nextTuesday, 1);
 
-        customerStatus(customer, tripId, "CONFIRMED").andExpect(status().isUnprocessableContent());
-        adminStatus(tripId, "COMPLETED").andExpect(status().isUnprocessableContent());
-        customerStatus(customer, tripId, "COMPLETED").andExpect(status().isUnprocessableContent());
-        quote(customer, tripId, "{\"price\":1000}").andExpect(status().isForbidden());
+        for (String notAllowed : List.of("CONFIRMED", "REJECTED", "COMPLETED")) {
+            client.changeStatus(trip.code(), trip.phone(), notAllowed)
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.detail").value("Solo se puede cancelar la reserva."));
+        }
+        adminStatus(trip, "REJECTED").andExpect(status().isUnprocessableContent());
+        mvc.perform(put("/api/v1/admin/exclusive-trips/{id}/quote", trip.id()).with(as(admin)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"price\":1000}"))
+                .andExpect(status().is4xxClientError());
     }
 
     @Test
-    void twoCustomersAcceptingTheSameDayAtOnceOnlyOneWins() throws Exception {
-        AuthenticatedUser other = data.customer(companyId);
-        Long first = quotedTrip(customer, nextTuesday);
-        Long second = quotedTrip(other, nextTuesday);
-
+    void twoCustomersBookingTheSameDayAtOnceOnlyOneWins() throws Exception {
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
-        List<Future<Boolean>> results = List.of(
-                pool.submit(() -> accept(start, first, customer)),
-                pool.submit(() -> accept(start, second, other)));
+        List<Future<Integer>> results = List.of(
+                pool.submit(() -> bookAfter(start)),
+                pool.submit(() -> bookAfter(start)));
         start.countDown();
-        int confirmed = 0;
-        for (Future<Boolean> result : results) {
-            confirmed += result.get() ? 1 : 0;
-        }
+        List<Integer> statuses = List.of(results.get(0).get(), results.get(1).get());
         pool.shutdown();
 
-        assertThat(confirmed).isEqualTo(1);
+        assertThat(statuses).containsExactlyInAnyOrder(201, 409);
     }
 
     @Test
     void companiesDoNotShareTripsNorCalendars() throws Exception {
-        Long tripId = confirmedTrip(customer, nextTuesday);
+        Trip trip = book(client, nextTuesday, 1);
         Long otherCompany = data.newCompany();
         data.exclusiveOffering(otherCompany);
-        AuthenticatedUser outsider = data.customer(otherCompany);
+        PublicClient outsider = PublicClient.of(mvc, data.slugOf(otherCompany));
         AuthenticatedUser otherAdmin = data.admin(otherCompany);
 
-        mvc.perform(get("/api/v1/exclusive-trips/{id}", tripId).with(as(outsider))).andExpect(status().isNotFound());
-        customerStatus(outsider, tripId, "CANCELLED").andExpect(status().isNotFound());
-        mvc.perform(get("/api/v1/admin/exclusive-trips/{id}", tripId).with(as(otherAdmin)))
+        outsider.lookUp(trip.code(), trip.phone()).andExpect(status().isNotFound());
+        outsider.changeStatus(trip.code(), trip.phone(), "CANCELLED").andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/admin/exclusive-trips/{id}", trip.id()).with(as(otherAdmin)))
                 .andExpect(status().isNotFound());
         // The day taken in one company is still free in the other one.
-        confirmedTrip(outsider, nextTuesday);
+        book(outsider, nextTuesday, 1);
     }
 
     // ------------------------------------------------------------------ helpers
 
-    private boolean accept(CountDownLatch start, Long tripId, AuthenticatedUser user) throws InterruptedException {
+    /** What the customer keeps (code and phone) and what the admin uses (id). */
+    private record Trip(String code, String phone, Long id) {
+    }
+
+    private int bookAfter(CountDownLatch start) throws Exception {
         start.await();
-        try {
-            tenantContext.runAs(companyId, () -> tripService.changeStatus(tripId, user.userId(),
-                    BookingStatus.CONFIRMED));
-            return true;
-        } catch (ConflictException e) {
-            return false;
-        }
+        return send(client, nextTuesday, 1, newPhone()).andReturn().getResponse().getStatus();
     }
 
-    private Long quotedTrip(AuthenticatedUser user, LocalDate date) throws Exception {
-        Long tripId = idOf(request(user, date, 1).andExpect(status().isCreated()));
-        AuthenticatedUser companyAdmin = user.companyId().equals(companyId) ? admin : data.admin(user.companyId());
-        quote(companyAdmin, tripId, "{\"price\":90000}").andExpect(status().isOk());
-        return tripId;
+    private static ResultActions availableDays(PublicClient from) throws Exception {
+        return from.read("/exclusive-trips/available-days").andExpect(status().isOk());
     }
 
-    private Long confirmedTrip(AuthenticatedUser user, LocalDate date) throws Exception {
-        Long tripId = quotedTrip(user, date);
-        customerStatus(user, tripId, "CONFIRMED").andExpect(status().isOk());
-        return tripId;
+    private Trip book(PublicClient from, LocalDate date, int passengers) throws Exception {
+        String phone = newPhone();
+        ResultActions created = send(from, date, passengers, phone).andExpect(status().isCreated());
+        return new Trip(codeOf(created), phone, longAt(created, "$.exclusiveTrip.id"));
     }
 
-    private ResultActions availableDays(AuthenticatedUser user) throws Exception {
-        return mvc.perform(get("/api/v1/exclusive-trips/available-days").with(as(user))).andExpect(status().isOk());
-    }
-
-    private ResultActions request(AuthenticatedUser user, LocalDate date, int passengers) throws Exception {
-        String body = """
+    private static ResultActions send(PublicClient from, LocalDate date, int passengers, String phone)
+            throws Exception {
+        return from.send("/exclusive-trips", """
                 {"date":"%s","requestedTime":"08:00","direction":"OUTBOUND","passengers":%d,
                  "originAddress":"Av. Siempreviva 742, Rojas","destinationAddress":"Aeroparque, CABA",
-                 "flightCode":"ar1234"}
-                """.formatted(date, passengers);
-        return mvc.perform(post("/api/v1/exclusive-trips").with(as(user)).with(csrf())
-                .contentType(MediaType.APPLICATION_JSON).content(body));
+                 "flightCode":"ar1234",%s}
+                """.formatted(date, passengers, customer(phone)));
     }
 
-    private ResultActions quote(AuthenticatedUser user, Long tripId, String body) throws Exception {
-        return mvc.perform(put("/api/v1/admin/exclusive-trips/{id}/quote", tripId).with(as(user)).with(csrf())
-                .contentType(MediaType.APPLICATION_JSON).content(body));
-    }
-
-    private ResultActions customerStatus(AuthenticatedUser user, Long tripId, String status) throws Exception {
-        return mvc.perform(patch("/api/v1/exclusive-trips/{id}", tripId).with(as(user)).with(csrf())
+    private ResultActions adminStatus(Trip trip, String status) throws Exception {
+        return mvc.perform(patch("/api/v1/admin/exclusive-trips/{id}", trip.id()).with(as(admin)).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + status + "\"}"));
-    }
-
-    private ResultActions adminStatus(Long tripId, String status) throws Exception {
-        return mvc.perform(patch("/api/v1/admin/exclusive-trips/{id}", tripId).with(as(admin)).with(csrf())
-                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + status + "\"}"));
-    }
-
-    private static Long idOf(ResultActions result) throws Exception {
-        return ((Number) JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.id")).longValue();
     }
 }

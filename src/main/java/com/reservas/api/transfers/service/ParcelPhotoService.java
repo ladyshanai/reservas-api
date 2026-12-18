@@ -6,31 +6,33 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.reservas.api.common.exception.NotFoundException;
-import com.reservas.api.common.security.AuthenticatedUser;
 import com.reservas.api.common.storage.FileStorage;
 import com.reservas.api.common.storage.ImageSanitizer;
 import com.reservas.api.common.storage.ImageSanitizer.SanitizedImage;
-import com.reservas.api.core.user.domain.Role;
+import com.reservas.api.core.booking.domain.Booking;
+import com.reservas.api.core.booking.service.BookingLookup;
 import com.reservas.api.transfers.domain.Parcel;
 import com.reservas.api.transfers.domain.ParcelPhoto;
 import com.reservas.api.transfers.repository.ParcelPhotoRepository;
 import com.reservas.api.transfers.repository.ParcelRepository;
+import com.reservas.api.transfers.service.CustomerBookingService.BookingAccess;
 
 /**
  * Upload and download of parcel photos.
- * Only the parcel owner uploads; the owner and the company admin can see them.
- * Anyone else gets 404, so the existence of a parcel is never revealed.
+ * The customer uploads with the booking code and phone; only the company admin can see them.
  */
 @Service
 public class ParcelPhotoService {
 
+    private final BookingLookup lookup;
     private final ParcelRepository parcels;
     private final ParcelPhotoRepository photos;
     private final ImageSanitizer sanitizer;
     private final FileStorage storage;
 
-    public ParcelPhotoService(ParcelRepository parcels, ParcelPhotoRepository photos, ImageSanitizer sanitizer,
-                              FileStorage storage) {
+    public ParcelPhotoService(BookingLookup lookup, ParcelRepository parcels, ParcelPhotoRepository photos,
+                              ImageSanitizer sanitizer, FileStorage storage) {
+        this.lookup = lookup;
         this.parcels = parcels;
         this.photos = photos;
         this.sanitizer = sanitizer;
@@ -38,10 +40,10 @@ public class ParcelPhotoService {
     }
 
     @Transactional
-    public ParcelPhoto add(Long parcelId, Long userId, byte[] content) {
-        Parcel parcel = parcels.findByIdForUpdate(parcelId)
-                .filter(p -> p.getBooking().getUser().getId().equals(userId))
-                .orElseThrow(() -> new NotFoundException("El paquete no existe."));
+    public ParcelPhoto add(BookingAccess access, byte[] content) {
+        Booking booking = lookup.find(access.code(), access.phone(), access.clientIp());
+        Parcel parcel = parcels.findByBookingIdForUpdate(booking.getId())
+                .orElseThrow(() -> new NotFoundException("La reserva no es un envío de paquete."));
         parcel.requireCanAddPhoto();
 
         SanitizedImage image = sanitizer.sanitize(content);
@@ -50,15 +52,11 @@ public class ParcelPhotoService {
         return photos.save(new ParcelPhoto(parcel, key, image.contentType(), image.content().length));
     }
 
+    /** Admin only (the route is under /admin). */
     @Transactional(readOnly = true)
-    public PhotoFile load(Long parcelId, Long photoId, AuthenticatedUser user) {
+    public PhotoFile load(Long parcelId, Long photoId) {
         ParcelPhoto photo = photos.findByIdAndParcelId(photoId, parcelId)
                 .orElseThrow(() -> new NotFoundException("La foto no existe."));
-        boolean isAdmin = Role.ADMIN.name().equals(user.role());
-        boolean isOwner = photo.getParcel().getBooking().getUser().getId().equals(user.userId());
-        if (!isAdmin && !isOwner) {
-            throw new NotFoundException("La foto no existe.");
-        }
         return new PhotoFile(storage.load(photo.getStorageKey()), photo.getContentType());
     }
 

@@ -17,25 +17,22 @@ import jakarta.persistence.LockModeType;
 public interface ParcelRepository extends JpaRepository<Parcel, Long> {
 
     @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot"})
-    List<Parcel> findByBookingUserIdOrderByIdDesc(Long userId);
+    Optional<Parcel> findByBookingId(Long bookingId);
 
     @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot"})
-    Optional<Parcel> findByIdAndBookingUserId(Long id, Long userId);
-
-    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot", "booking.user"})
     List<Parcel> findByBookingStatusOrderByBookingDateAscIdAsc(BookingStatus status);
 
-    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot", "booking.user"})
+    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot"})
     List<Parcel> findAllByOrderByBookingDateAscIdAsc();
 
-    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot", "booking.user"})
+    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot"})
     Optional<Parcel> findWithCustomerById(Long id);
 
-    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot", "booking.user"})
+    @EntityGraph(attributePaths = {"booking", "booking.offering", "booking.slot"})
     List<Parcel> findByBookingIdInOrderById(Collection<Long> bookingIds);
 
     /** Locks the parcel row, so two uploads at the same time cannot exceed the photo limit. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select p from Parcel p where p.id = :id")
-    Optional<Parcel> findByIdForUpdate(Long id);
+    @Query("select p from Parcel p where p.booking.id = :bookingId")
+    Optional<Parcel> findByBookingIdForUpdate(Long bookingId);
 }

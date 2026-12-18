@@ -1,6 +1,5 @@
 package com.reservas.api.transfers.domain;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -8,6 +7,7 @@ import java.util.Objects;
 
 import com.reservas.api.common.persistence.TenantEntity;
 import com.reservas.api.core.booking.domain.Booking;
+import com.reservas.api.core.booking.domain.BookingStatus;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -19,8 +19,8 @@ import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 
 /**
- * Exclusive trip data of a booking. While confirmed it occupies its whole day
- * ({@code confirmedDate}, unique per company in the database).
+ * Exclusive trip data of a booking. It occupies its whole day from the moment it is booked
+ * until it is cancelled ({@code confirmedDate}, unique per company in the database).
  */
 @Entity
 @Table(name = "exclusive_trip")
@@ -68,20 +68,10 @@ public class ExclusiveTrip extends TenantEntity {
         this.passengers = details.passengers();
         this.flightCode = details.flightCode() == null || details.flightCode().isBlank()
                 ? null : details.flightCode().trim().toUpperCase();
-    }
-
-    /** The company sets the price and the time: the requested one or another. */
-    public void quote(BigDecimal price, LocalTime time) {
-        booking.quote(price);
-        this.agreedTime = Objects.requireNonNull(time, "time");
-    }
-
-    /** The customer accepts the quote: the day becomes taken. */
-    public void confirm() {
-        booking.acceptQuote();
         this.confirmedDate = booking.getDate();
     }
 
+    /** Only for requests made before fixed prices (V9), still waiting for the company. */
     public void reject() {
         booking.reject();
     }
@@ -92,11 +82,19 @@ public class ExclusiveTrip extends TenantEntity {
         this.confirmedDate = null;
     }
 
+    /** The booking expired unpaid: the day is free again. */
+    public void releaseDay() {
+        if (booking.getStatus() != BookingStatus.EXPIRED) {
+            throw new IllegalStateException("Only an expired trip gives its day back this way");
+        }
+        this.confirmedDate = null;
+    }
+
     public void complete() {
         booking.complete();
     }
 
-    /** Agreed date and time, or the requested time while there is no agreement. */
+    /** Agreed date and time (trips quoted before V9), otherwise the requested time. */
     public LocalDateTime departure() {
         return LocalDateTime.of(booking.getDate(), agreedTime != null ? agreedTime : requestedTime);
     }

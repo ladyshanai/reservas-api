@@ -7,11 +7,11 @@ import java.util.Objects;
 
 import org.hibernate.annotations.BatchSize;
 
+import com.reservas.api.common.domain.PhoneNumber;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.domain.BookingStatus;
-import com.reservas.api.core.user.domain.PhoneNumber;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;

@@ -5,7 +5,6 @@ import java.time.Duration;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.reservas.api.core.company.service.PublicCompanyService;
@@ -24,8 +23,9 @@ public class PublicCompanyController {
         this.publicCompanies = publicCompanies;
     }
 
+    /** The company comes from {slug}, resolved by PublicCompanyTenantInterceptor. */
     @GetMapping("/api/v1/public/companies/{slug}")
-    public ResponseEntity<PublicCompanyResponse> get(@PathVariable String slug) {
-        return ResponseEntity.ok().cacheControl(CACHE).body(PublicCompanyResponse.from(publicCompanies.get(slug)));
+    public ResponseEntity<PublicCompanyResponse> get() {
+        return ResponseEntity.ok().cacheControl(CACHE).body(PublicCompanyResponse.from(publicCompanies.current()));
     }
 }

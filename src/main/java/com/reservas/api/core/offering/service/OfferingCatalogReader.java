@@ -11,16 +11,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.reservas.api.core.offering.domain.Offering;
-import com.reservas.api.core.offering.domain.OfferingSchedule;
 import com.reservas.api.core.offering.domain.PricingMode;
 import com.reservas.api.core.offering.repository.OfferingRepository;
 import com.reservas.api.core.offering.repository.OfferingScheduleRepository;
 import com.reservas.api.core.rate.domain.Rate;
 import com.reservas.api.core.rate.repository.RateRepository;
+import com.reservas.api.core.rate.service.RateVariants;
 
 /**
  * What the company offers, as shown to visitors: active offerings with their weekly days and times
- * and the price in force today. Runs for the current company (the caller sets it).
+ * and the lowest price in force today (the price, or the "from" price of offerings with options or
+ * quoted ones). Runs for the current company (the caller sets it).
  */
 @Component
 public class OfferingCatalogReader {
@@ -28,13 +29,15 @@ public class OfferingCatalogReader {
     private final OfferingRepository offerings;
     private final OfferingScheduleRepository schedules;
     private final RateRepository rates;
+    private final RateVariants variants;
     private final Clock clock;
 
     public OfferingCatalogReader(OfferingRepository offerings, OfferingScheduleRepository schedules,
-                                 RateRepository rates, Clock clock) {
+                                 RateRepository rates, RateVariants variants, Clock clock) {
         this.offerings = offerings;
         this.schedules = schedules;
         this.rates = rates;
+        this.variants = variants;
         this.clock = clock;
     }
 
@@ -46,13 +49,16 @@ public class OfferingCatalogReader {
                 offering.getName(),
                 offering.getPricingMode(),
                 offering.getBaseOffering() == null ? null : offering.getBaseOffering().getName(),
-                offering.getPricingMode() == PricingMode.FIXED ? currentRate(offering, today) : null,
+                lowestCurrentRate(offering, today),
                 weeklySchedule(offering)))
                 .toList();
     }
 
-    private Rate currentRate(Offering offering, LocalDate today) {
-        return rates.findFirstByOfferingIdAndValidFromLessThanEqualOrderByValidFromDesc(offering.getId(), today)
+    private Rate lowestCurrentRate(Offering offering, LocalDate today) {
+        return variants.of(offering).stream()
+                .flatMap(variant -> rates.findFirstByOfferingIdAndVariantAndValidFromLessThanEqualOrderByValidFromDesc(
+                        offering.getId(), variant, today).stream())
+                .min(Comparator.comparing(Rate::getAmount))
                 .orElse(null);
     }
 
@@ -65,7 +71,7 @@ public class OfferingCatalogReader {
                 .toList();
     }
 
-    /** travelsWith: name of the offering whose departures it uses (parcels), or null. rate: null if quoted or unset. */
+    /** travelsWith: name of the offering whose departures it uses (parcels), or null. rate: null if unset. */
     public record CatalogOffering(String code, String name, PricingMode pricingMode, String travelsWith, Rate rate,
                                   List<CatalogSchedule> schedules) {
     }

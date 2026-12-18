@@ -6,24 +6,22 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.springframework.stereotype.Component;
-
 /**
- * Blocks login for a phone within a company after several failed attempts.
- * In memory: enough for a single server instance.
+ * Blocks a key (e.g. a phone at login, an IP when looking up bookings) after several failures
+ * within a time window. In memory: enough for a single server instance.
+ * Instances are declared in {@link AttemptLimitConfig}.
  */
-@Component
-public class LoginAttemptLimiter {
-
-    static final int MAX_ATTEMPTS = 5;
-    static final Duration BLOCK_DURATION = Duration.ofMinutes(15);
+public class AttemptLimiter {
 
     private final Map<String, Attempts> attempts = new ConcurrentHashMap<>();
     private final Clock clock;
+    private final int maxAttempts;
+    private final Duration blockDuration;
 
-    /** Clock of the app (TimeConfig); tests pass a fixed one. */
-    public LoginAttemptLimiter(Clock clock) {
+    public AttemptLimiter(Clock clock, int maxAttempts, Duration blockDuration) {
         this.clock = clock;
+        this.maxAttempts = maxAttempts;
+        this.blockDuration = blockDuration;
     }
 
     public boolean isBlocked(String key) {
@@ -35,14 +33,14 @@ public class LoginAttemptLimiter {
             attempts.remove(key);
             return false;
         }
-        return current.count() >= MAX_ATTEMPTS;
+        return current.count() >= maxAttempts;
     }
 
     public void recordFailure(String key) {
         Instant now = clock.instant();
         attempts.compute(key, (k, previous) -> previous == null || previous.expired(now)
-                ? new Attempts(1, now.plus(BLOCK_DURATION))
-                : new Attempts(previous.count() + 1, now.plus(BLOCK_DURATION)));
+                ? new Attempts(1, now.plus(blockDuration))
+                : new Attempts(previous.count() + 1, now.plus(blockDuration)));
     }
 
     public void recordSuccess(String key) {

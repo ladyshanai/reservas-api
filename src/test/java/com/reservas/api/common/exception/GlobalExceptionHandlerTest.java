@@ -30,7 +30,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "ADMIN")
     void unknownRouteGives404InSpanish() throws Exception {
         mvc.perform(get("/api/v1/does-not-exist"))
                 .andExpect(status().isNotFound())
@@ -40,7 +40,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @WithMockUser
+    @WithMockUser(roles = "ADMIN")
     void unsupportedMethodGives405InSpanish() throws Exception {
         mvc.perform(put("/api/v1/users/me").with(csrf()))
                 .andExpect(status().isMethodNotAllowed())
@@ -66,11 +66,8 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void unknownCompanyOnSignUpGives404WithBusinessMessage() throws Exception {
-        String body = """
-                {"companySlug":"no-such-company","name":"X","phone":"1122334455","password":"secure-password-1"}
-                """;
-        mvc.perform(post("/api/v1/users").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+    void unknownCompanyOnThePublicApiGives404WithBusinessMessage() throws Exception {
+        mvc.perform(get("/api/v1/public/companies/{slug}/offerings", "no-such-company"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail").value("La empresa indicada no existe o no está activa."));
     }
