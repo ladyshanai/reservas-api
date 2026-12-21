@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Import;
 import com.reservas.api.TestcontainersConfiguration;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.tenant.TenantContext;
+import com.reservas.api.core.booking.domain.ContactChannel;
 import com.reservas.api.core.booking.domain.Customer;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.slot.domain.Slot;
@@ -62,7 +63,8 @@ class ConcurrentBookingTest {
         data.rate(companyId, offering, "15000.00", LocalDate.now(clock));
         List<NewBooking> customers = new ArrayList<>();
         for (int i = 0; i < CUSTOMERS; i++) {
-            customers.add(new NewBooking(new Customer("Cliente " + i, PublicClient.newPhone(), null), "10.1.0." + i));
+            customers.add(new NewBooking(new Customer("Cliente " + i, PublicClient.newPhone(), null), "10.1.0." + i,
+                    ContactChannel.WHATSAPP));
         }
 
         CountDownLatch start = new CountDownLatch(1);

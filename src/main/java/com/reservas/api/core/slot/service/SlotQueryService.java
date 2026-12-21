@@ -8,6 +8,8 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.reservas.api.common.calendar.CalendarDay;
+import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.core.offering.repository.OfferingRepository;
 import com.reservas.api.core.slot.domain.Slot;
@@ -35,6 +37,13 @@ public class SlotQueryService {
     @Transactional(readOnly = true)
     public List<Slot> availableSlots(Long offeringId, LocalDate from, LocalDate to) {
         return upcomingSlots(offeringId, from, to).stream().filter(slot -> slot.freeSeats() > 0).toList();
+    }
+
+    /** Days with departures in the range: AVAILABLE if one still has free seats, FULL if all are full. */
+    @Transactional(readOnly = true)
+    public List<CalendarDay> calendar(Long offeringId, DateRange range) {
+        return CalendarDay.summarize(upcomingSlots(offeringId, range.from(), range.to()),
+                Slot::getDate, slot -> slot.freeSeats() > 0);
     }
 
     /** Active departures that have not left yet, full or not. */

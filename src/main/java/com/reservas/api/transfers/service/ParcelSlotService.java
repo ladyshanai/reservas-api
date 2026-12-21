@@ -9,6 +9,8 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.reservas.api.common.calendar.CalendarDay;
+import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.core.blockedperiod.domain.BlockedPeriod;
 import com.reservas.api.core.blockedperiod.repository.BlockedPeriodRepository;
@@ -52,19 +54,45 @@ public class ParcelSlotService {
     @Transactional(readOnly = true)
     public List<Slot> openSlots(LocalDate from, LocalDate to) {
         Offering parcel = parcelOffering();
-        Offering base = requireBase(parcel);
-        List<Slot> upcoming = slotQuery.upcomingSlots(base.getId(), from, to);
-        if (upcoming.isEmpty()) {
-            return upcoming;
+        List<Slot> upcoming = slotQuery.upcomingSlots(requireBase(parcel).getId(), from, to);
+        Intake intake = intakeFor(parcel, upcoming);
+        return upcoming.stream().filter(intake::takesParcels).toList();
+    }
+
+    /**
+     * Days with departures that carry parcels: AVAILABLE if one still takes them, FULL if the company
+     * closed all of them. Blocked days are left out (there is no service, they are not "full").
+     */
+    @Transactional(readOnly = true)
+    public List<CalendarDay> calendar(DateRange range) {
+        Offering parcel = parcelOffering();
+        List<Slot> upcoming = slotQuery.upcomingSlots(requireBase(parcel).getId(), range.from(), range.to());
+        Intake intake = intakeFor(parcel, upcoming);
+        List<Slot> withService = upcoming.stream().filter(slot -> !intake.isBlocked(slot)).toList();
+        return CalendarDay.summarize(withService, Slot::getDate, intake::takesParcels);
+    }
+
+    private Intake intakeFor(Offering parcel, List<Slot> slots) {
+        if (slots.isEmpty()) {
+            return new Intake(parcel.getId(), List.of(), Set.of());
         }
-        LocalDate first = upcoming.getFirst().getDate();
-        LocalDate last = upcoming.getLast().getDate();
-        List<BlockedPeriod> blocked = blockedPeriods.findByStartDateLessThanEqualAndEndDateGreaterThanEqual(last, first);
-        Set<Long> closed = closures.findClosedSlotIdsBetween(first, last);
-        return upcoming.stream()
-                .filter(slot -> !closed.contains(slot.getId()))
-                .filter(slot -> blocked.stream().noneMatch(period -> period.blocks(parcel.getId(), slot.getDate())))
-                .toList();
+        LocalDate first = slots.getFirst().getDate();
+        LocalDate last = slots.getLast().getDate();
+        return new Intake(parcel.getId(),
+                blockedPeriods.findByStartDateLessThanEqualAndEndDateGreaterThanEqual(last, first),
+                closures.findClosedSlotIdsBetween(first, last));
+    }
+
+    /** Blocked periods and closures that apply to a set of departures, loaded once. */
+    private record Intake(Long parcelOfferingId, List<BlockedPeriod> blocked, Set<Long> closedSlotIds) {
+
+        boolean isBlocked(Slot slot) {
+            return blocked.stream().anyMatch(period -> period.blocks(parcelOfferingId, slot.getDate()));
+        }
+
+        boolean takesParcels(Slot slot) {
+            return !isBlocked(slot) && !closedSlotIds.contains(slot.getId());
+        }
     }
 
     /** Fails with the precise reason if a new parcel cannot travel on this departure. */

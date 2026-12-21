@@ -3,6 +3,7 @@ package com.reservas.api.transfers.service;
 import java.time.Clock;
 import java.time.LocalDateTime;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -11,6 +12,7 @@ import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.core.booking.repository.BookingRepository;
+import com.reservas.api.core.booking.service.BookingCreated;
 import com.reservas.api.core.booking.service.BookingIntake;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.slot.domain.Slot;
@@ -31,15 +33,18 @@ public class ParcelService {
     private final SlotRepository slots;
     private final ParcelSlotService parcelSlots;
     private final BookingIntake intake;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public ParcelService(ParcelRepository parcels, BookingRepository bookings, SlotRepository slots,
-                         ParcelSlotService parcelSlots, BookingIntake intake, Clock clock) {
+                         ParcelSlotService parcelSlots, BookingIntake intake, ApplicationEventPublisher events,
+                         Clock clock) {
         this.parcels = parcels;
         this.bookings = bookings;
         this.slots = slots;
         this.parcelSlots = parcelSlots;
         this.intake = intake;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -50,7 +55,9 @@ public class ParcelService {
         parcelSlots.requireAcceptsParcels(parcelOffering, slot);
         String code = intake.admit(newBooking.customer(), newBooking.clientIp());
         Booking booking = bookings.save(Booking.requested(code, newBooking.customer(), parcelOffering, slot));
-        return CustomerBooking.of(parcels.save(new Parcel(booking, details)));
+        Parcel parcel = parcels.save(new Parcel(booking, details));
+        events.publishEvent(BookingCreated.of(booking, newBooking.notifyBy()));
+        return CustomerBooking.of(parcel);
     }
 
     /**

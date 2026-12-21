@@ -3,8 +3,8 @@ package com.reservas.api.transfers.service;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -12,6 +12,9 @@ import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Component;
 
+import com.reservas.api.common.calendar.CalendarDay;
+import com.reservas.api.common.calendar.DateRange;
+import com.reservas.api.common.calendar.DayAvailability;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.exception.ConflictException;
 import com.reservas.api.core.blockedperiod.domain.BlockedPeriod;
@@ -51,16 +54,39 @@ public class ExclusiveTripCalendar {
         if (last.isBefore(first)) {
             return List.of();
         }
+        Set<LocalDate> taken = new HashSet<>(trips.findConfirmedDatesBetween(first, last));
+        return serviceDays(offering, first, last).entrySet().stream()
+                .filter(day -> !taken.contains(day.getKey()))
+                .map(day -> new AvailableDay(day.getKey(), day.getValue()))
+                .toList();
+    }
+
+    /**
+     * Days in the range that take exclusive trips: AVAILABLE if still free, FULL if a trip already holds it.
+     * Days outside the booking window, not enabled or blocked are left out.
+     */
+    public List<CalendarDay> calendar(Offering offering, DateRange range) {
+        LocalDate first = range.from().isBefore(firstDay()) ? firstDay() : range.from();
+        LocalDate last = range.to().isAfter(lastDay()) ? lastDay() : range.to();
+        if (last.isBefore(first)) {
+            return List.of();
+        }
+        Set<LocalDate> taken = new HashSet<>(trips.findConfirmedDatesBetween(first, last));
+        return serviceDays(offering, first, last).keySet().stream()
+                .map(date -> new CalendarDay(date, taken.contains(date) ? DayAvailability.FULL : DayAvailability.AVAILABLE))
+                .toList();
+    }
+
+    /** Enabled and not blocked days between first and last, in order, with their passenger limit. */
+    private Map<LocalDate, Integer> serviceDays(Offering offering, LocalDate first, LocalDate last) {
         Map<DayOfWeek, Integer> enabled = enabledDays(offering);
         List<BlockedPeriod> blocked = blockedPeriods.findByStartDateLessThanEqualAndEndDateGreaterThanEqual(last, first);
-        Set<LocalDate> taken = new HashSet<>(trips.findConfirmedDatesBetween(first, last));
-
-        List<AvailableDay> days = new ArrayList<>();
+        Map<LocalDate, Integer> days = new LinkedHashMap<>();
         for (LocalDate date = first; !date.isAfter(last); date = date.plusDays(1)) {
             LocalDate day = date;
             boolean isBlocked = blocked.stream().anyMatch(period -> period.blocks(offering.getId(), day));
-            if (enabled.containsKey(day.getDayOfWeek()) && !isBlocked && !taken.contains(day)) {
-                days.add(new AvailableDay(day, enabled.get(day.getDayOfWeek())));
+            if (enabled.containsKey(day.getDayOfWeek()) && !isBlocked) {
+                days.put(day, enabled.get(day.getDayOfWeek()));
             }
         }
         return days;

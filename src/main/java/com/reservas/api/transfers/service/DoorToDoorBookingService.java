@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -11,6 +12,7 @@ import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.repository.BookingRepository;
+import com.reservas.api.core.booking.service.BookingCreated;
 import com.reservas.api.core.booking.service.BookingIntake;
 import com.reservas.api.core.booking.service.PaymentDeadline;
 import com.reservas.api.core.offering.domain.Offering;
@@ -36,11 +38,13 @@ public class DoorToDoorBookingService {
     private final BookingIntake intake;
     private final RateService rates;
     private final PaymentDeadline deadline;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public DoorToDoorBookingService(SlotRepository slots, OfferingRepository offerings, BookingRepository bookings,
                                     PassengerTransferRepository transfers, BookingIntake intake, RateService rates,
-                                    PaymentDeadline deadline, Clock clock) {
+                                    PaymentDeadline deadline, ApplicationEventPublisher events,
+                                    Clock clock) {
         this.slots = slots;
         this.offerings = offerings;
         this.bookings = bookings;
@@ -48,6 +52,7 @@ public class DoorToDoorBookingService {
         this.intake = intake;
         this.rates = rates;
         this.deadline = deadline;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -67,8 +72,10 @@ public class DoorToDoorBookingService {
         // The seats stay taken while the customer pays; unpaid in time they are given back.
         Booking booking = bookings.save(Booking.awaitingPayment(code, newBooking.customer(), offering, slot,
                 request.seats(), unitPrice.multiply(BigDecimal.valueOf(request.seats())), deadline.fromNow()));
-        return CustomerBooking.of(transfers.save(new PassengerTransfer(booking, request.originAddress(),
-                request.destinationAddress(), request.flightCode())));
+        PassengerTransfer transfer = transfers.save(new PassengerTransfer(booking, request.originAddress(),
+                request.destinationAddress(), request.flightCode()));
+        events.publishEvent(BookingCreated.of(booking, newBooking.notifyBy()));
+        return CustomerBooking.of(transfer);
     }
 
     /** Data needed to book door to door, already validated by the web layer. */

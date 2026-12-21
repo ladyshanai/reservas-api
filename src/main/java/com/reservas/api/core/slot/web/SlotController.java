@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.web.PublicApi;
+import com.reservas.api.common.web.dto.CalendarDayResponse;
 import com.reservas.api.core.slot.service.SlotQueryService;
 import com.reservas.api.core.slot.web.dto.SlotResponse;
 
@@ -27,5 +29,13 @@ public class SlotController {
                                    @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                    @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return slotQuery.availableSlots(offeringId, from, to).stream().map(SlotResponse::from).toList();
+    }
+
+    /** Month view of the booking page: which days are AVAILABLE or FULL (days without departures are left out). */
+    @GetMapping(PublicApi.BASE + "/offerings/{offeringId}/calendar")
+    public List<CalendarDayResponse> calendar(@PathVariable Long offeringId,
+                                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return slotQuery.calendar(offeringId, new DateRange(from, to)).stream().map(CalendarDayResponse::from).toList();
     }
 }

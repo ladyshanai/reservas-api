@@ -27,6 +27,13 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+  # Tareas en segundo plano (envío del código de reserva). Cola acotada para no acumular sin límite.
+  task:
+    execution:
+      thread-name-prefix: tareas-
+      pool:
+        queue-capacity: 500
+
   servlet:
     multipart:
       # Una foto por pedido, de hasta 5 MB.
@@ -76,6 +83,14 @@ app:
     pending-minutes: 30
     # Revisión de reservas vencidas, cada minuto.
     expiry-cron: "0 * * * * *"
+  notifications:
+    # simulated: no envía nada, solo deja una línea en el log (hasta integrar el proveedor de WhatsApp/SMS).
+    provider: ${NOTIFICATIONS_PROVIDER:simulated}
+    # Los teléfonos se cargan sin código de país: se les agrega este (Argentina) y el 9 de los celulares.
+    default-country-code: "54"
+    mobile-prefix: "9"
+    # Página donde el cliente consulta su reserva con el código y su teléfono (va en el mensaje).
+    booking-lookup-url: ${APP_PUBLIC_URL:http://localhost:5173}/mi-reserva
   storage:
     # Carpeta de las fotos de paquetes. La app la crea si no existe. Nunca se sirve como archivos públicos.
     photos-dir: ${PHOTOS_DIR:./data/photos}

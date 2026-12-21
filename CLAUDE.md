@@ -30,6 +30,8 @@ Spring Boot + PostgreSQL + Flyway. Paquete raíz `com.reservas.api`.
   - `common/`: configuración, excepciones, seguridad, multiempresa (`tenant`, `persistence`), almacenamiento y web.
   - `core/`: company, user, offering, slot, booking, rate y blockedperiod.
   - `transfers/`: traslado de pasajeros, paquetería y viaje exclusivo.
+  - `payment/`: pago de reservas (puerto `PaymentGateway`, adaptador simulado por ahora).
+  - `notification/`: envío del código de reserva por WhatsApp o SMS (puerto `MessageSender`, adaptador simulado por ahora). Escucha el evento `BookingCreated` después del commit y en segundo plano; si el envío falla, la reserva sigue igual.
 - Si algún día un módulo crece mucho, se puede separar sin rehacer todo.
 - **Hexagonal (puertos y adaptadores) solo para lo que depende de afuera:** pagos, notificaciones por WhatsApp o mail, y almacenamiento de fotos. El dominio define una interfaz y la implementación concreta se cambia sin tocar la lógica. Por ejemplo, `FileStorage` con `LocalFileStorage`.
 

@@ -104,8 +104,12 @@ public class TestData {
     }
 
     public Slot slot(Long companyId, Offering offering, LocalDate date, int capacity) {
+        return slot(companyId, offering, date, LocalTime.of(3, 0), capacity);
+    }
+
+    public Slot slot(Long companyId, Offering offering, LocalDate date, LocalTime time, int capacity) {
         return tenantContext.runAs(companyId, () -> slots.save(
-                new Slot(offering, date, LocalTime.of(3, 0), "Rojas a Capital", capacity)));
+                new Slot(offering, date, time, "Rojas a Capital", capacity)));
     }
 
     public void rate(Long companyId, Offering offering, String amount, LocalDate validFrom) {

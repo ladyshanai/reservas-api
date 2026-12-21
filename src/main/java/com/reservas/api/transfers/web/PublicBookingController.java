@@ -20,9 +20,11 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.web.ClientIp;
 import com.reservas.api.common.web.PublicApi;
+import com.reservas.api.common.web.dto.CalendarDayResponse;
 import com.reservas.api.core.booking.web.dto.CustomerRequest;
 import com.reservas.api.core.slot.web.dto.SlotResponse;
 import com.reservas.api.transfers.service.CustomerBookingService;
@@ -87,6 +89,14 @@ public class PublicBookingController {
         return parcelSlots.openSlots(from, to).stream().map(SlotResponse::from).toList();
     }
 
+    /** Month view of the parcel page: days whose departures still take parcels (AVAILABLE) or not (FULL). */
+    @GetMapping("/parcel-calendar")
+    public List<CalendarDayResponse> parcelCalendar(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return parcelSlots.calendar(new DateRange(from, to)).stream().map(CalendarDayResponse::from).toList();
+    }
+
     @PostMapping("/parcels")
     @ResponseStatus(HttpStatus.CREATED)
     public CustomerBookingResponse requestParcel(@Valid @RequestBody CreateParcelRequest request,
@@ -114,6 +124,14 @@ public class PublicBookingController {
         return exclusiveTrips.availableDays(from, to).stream().map(AvailableDayResponse::from).toList();
     }
 
+    /** Month view of the exclusive trip page: free days (AVAILABLE) and days already taken (FULL). */
+    @GetMapping("/exclusive-trips/calendar")
+    public List<CalendarDayResponse> exclusiveTripCalendar(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return exclusiveTrips.calendar(new DateRange(from, to)).stream().map(CalendarDayResponse::from).toList();
+    }
+
     @PostMapping("/exclusive-trips")
     @ResponseStatus(HttpStatus.CREATED)
     public CustomerBookingResponse requestExclusiveTrip(@Valid @RequestBody CreateExclusiveTripRequest request,
@@ -139,7 +157,7 @@ public class PublicBookingController {
     }
 
     private static NewBooking newBooking(CustomerRequest customer, HttpServletRequest http) {
-        return new NewBooking(customer.toCustomer(), ClientIp.of(http));
+        return new NewBooking(customer.toCustomer(), ClientIp.of(http), customer.channel());
     }
 
     private static byte[] bytesOf(MultipartFile file) {
