@@ -9,6 +9,7 @@ import java.util.Set;
 
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
+import com.reservas.api.common.phone.PhoneFormat;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.slot.domain.Slot;
 
@@ -85,9 +86,12 @@ public class Booking extends TenantEntity {
         this.customer = Objects.requireNonNull(customer, "customer");
     }
 
-    /** Only the customer who made it, by its code and phone, can manage it without an account. */
-    public boolean belongsTo(String phone) {
-        return customer.getPhone().equals(phone);
+    /**
+     * Only the customer who made it, by its code and phone, can manage it without an account.
+     * The phone counts however it is written ("+54 9 2475 40-8616" is "2475408616").
+     */
+    public boolean belongsTo(String phone, PhoneFormat phones) {
+        return phones.same(customer.getPhone(), phone);
     }
 
     /**

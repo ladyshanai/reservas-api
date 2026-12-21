@@ -5,6 +5,7 @@ import static com.reservas.api.support.PublicClient.codeOf;
 import static com.reservas.api.support.PublicClient.customer;
 import static com.reservas.api.support.PublicClient.newPhone;
 import static org.hamcrest.Matchers.matchesPattern;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -207,7 +208,7 @@ class DoorToDoorBookingFlowTest {
                 .andExpect(jsonPath("$.errors.seats").value("Debe reservar al menos 1 lugar"))
                 .andExpect(jsonPath("$.errors.originAddress").exists())
                 .andExpect(jsonPath("$.errors['customer.name']").value("El nombre es obligatorio"))
-                .andExpect(jsonPath("$.errors['customer.phone']").value("El teléfono no es válido"))
+                .andExpect(jsonPath("$.errors['customer.phone']").value(startsWith("Ingresá un celular de Argentina")))
                 .andExpect(jsonPath("$.errors['customer.email']").value("El email no es válido"));
 
         client.send("/bookings", "{\"slotId\":1,\"seats\":1,\"originAddress\":\"a\",\"destinationAddress\":\"b\"}")

@@ -1,12 +1,11 @@
 package com.reservas.api.common.domain;
 
-import java.util.Optional;
-
 import com.reservas.api.common.exception.BusinessRuleException;
 
 /**
  * Normalizes phone numbers: only digits are stored,
- * so "2475 40-8616" and "2475408616" are the same number.
+ * so "2475 40-8616" and "2475408616" are the same number. Used for admin users and parcel contacts;
+ * customers' phones go through {@link com.reservas.api.common.phone.PhoneFormat}, which also drops prefixes.
  */
 public final class PhoneNumber {
 
@@ -14,15 +13,6 @@ public final class PhoneNumber {
     private static final int MAX_DIGITS = 15;
 
     private PhoneNumber() {
-    }
-
-    /** Same as {@link #normalize} but without an error, for lookups where a bad phone simply matches nothing. */
-    public static Optional<String> tryNormalize(String phone) {
-        try {
-            return Optional.of(normalize(phone));
-        } catch (BusinessRuleException e) {
-            return Optional.empty();
-        }
     }
 
     public static String normalize(String phone) {

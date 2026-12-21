@@ -6,9 +6,9 @@ import java.util.function.Predicate;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
-import com.reservas.api.common.domain.PhoneNumber;
 import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.common.exception.TooManyAttemptsException;
+import com.reservas.api.common.phone.PhoneFormat;
 import com.reservas.api.common.security.AttemptLimitConfig;
 import com.reservas.api.common.security.AttemptLimiter;
 import com.reservas.api.common.tenant.CurrentTenant;
@@ -18,6 +18,7 @@ import com.reservas.api.core.booking.repository.BookingRepository;
 
 /**
  * Finds a booking by its code and the customer's phone: both must match.
+ * The phone may be written in any usual way (see {@link PhoneFormat}).
  * A wrong code and a wrong phone get the same answer, and failures are limited per IP,
  * so codes cannot be guessed. Run it inside the caller's transaction.
  */
@@ -30,18 +31,19 @@ public class BookingLookup {
     private final BookingRepository bookings;
     private final AttemptLimiter failures;
     private final CurrentTenant tenant;
+    private final PhoneFormat phones;
 
     public BookingLookup(BookingRepository bookings,
                          @Qualifier(AttemptLimitConfig.BOOKING_LOOKUP) AttemptLimiter failures,
-                         CurrentTenant tenant) {
+                         CurrentTenant tenant, PhoneFormat phones) {
         this.bookings = bookings;
         this.failures = failures;
         this.tenant = tenant;
+        this.phones = phones;
     }
 
     public Booking find(String code, String phone, String clientIp) {
-        Optional<String> normalizedPhone = PhoneNumber.tryNormalize(phone);
-        return find(code, clientIp, found -> normalizedPhone.map(found::belongsTo).orElse(false), NOT_FOUND);
+        return find(code, clientIp, found -> found.belongsTo(phone, phones), NOT_FOUND);
     }
 
     /**

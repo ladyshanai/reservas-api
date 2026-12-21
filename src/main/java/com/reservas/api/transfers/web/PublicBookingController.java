@@ -22,6 +22,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.exception.BusinessRuleException;
+import com.reservas.api.common.phone.PhoneFormat;
 import com.reservas.api.common.web.ClientIp;
 import com.reservas.api.common.web.PublicApi;
 import com.reservas.api.common.web.dto.CalendarDayResponse;
@@ -61,16 +62,19 @@ public class PublicBookingController {
     private final ParcelPhotoService parcelPhotos;
     private final ExclusiveTripService exclusiveTrips;
     private final CustomerBookingService customerBookings;
+    private final PhoneFormat phones;
 
     public PublicBookingController(DoorToDoorBookingService doorToDoor, ParcelService parcels,
                                    ParcelSlotService parcelSlots, ParcelPhotoService parcelPhotos,
-                                   ExclusiveTripService exclusiveTrips, CustomerBookingService customerBookings) {
+                                   ExclusiveTripService exclusiveTrips, CustomerBookingService customerBookings,
+                                   PhoneFormat phones) {
         this.doorToDoor = doorToDoor;
         this.parcels = parcels;
         this.parcelSlots = parcelSlots;
         this.parcelPhotos = parcelPhotos;
         this.exclusiveTrips = exclusiveTrips;
         this.customerBookings = customerBookings;
+        this.phones = phones;
     }
 
     @PostMapping("/bookings")
@@ -156,8 +160,8 @@ public class PublicBookingController {
                 new BookingAccess(code, request.phone(), ClientIp.of(http)), request.status()));
     }
 
-    private static NewBooking newBooking(CustomerRequest customer, HttpServletRequest http) {
-        return new NewBooking(customer.toCustomer(), ClientIp.of(http), customer.channel());
+    private NewBooking newBooking(CustomerRequest customer, HttpServletRequest http) {
+        return new NewBooking(customer.toCustomer(phones), ClientIp.of(http), customer.channel());
     }
 
     private static byte[] bytesOf(MultipartFile file) {
