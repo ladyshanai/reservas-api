@@ -55,22 +55,21 @@ public class BlockedPeriodService {
         return blockedPeriods.findByEndDateGreaterThanEqualOrderByStartDate(LocalDate.now(clock));
     }
 
+    /** Bookings going on that would stop this block, to see them before trying it. Changes nothing. */
+    @Transactional(readOnly = true)
+    public List<Booking> affectedBookings(Long offeringId, LocalDate from, LocalDate to) {
+        return activeBookings(newPeriod(offeringId, from, to, ""));
+    }
+
     @Transactional
     public BlockedPeriod create(Long offeringId, LocalDate from, LocalDate to, String reason) {
-        if (from.isBefore(LocalDate.now(clock))) {
-            throw new BusinessRuleException("No se pueden bloquear días pasados.");
-        }
-        Offering offering = offeringId == null ? null : offerings.getActiveById(offeringId);
-        BlockedPeriod period = new BlockedPeriod(offering, from, to, reason);
+        BlockedPeriod period = newPeriod(offeringId, from, to, reason);
 
         // Lock the slots first, so no booking can enter them while we check.
         List<Slot> affectedSlots = slots.findByDateBetweenForUpdate(from, to).stream()
                 .filter(slot -> period.blocks(slot.getOffering().getId(), slot.getDate()))
                 .toList();
-        List<Booking> conflicts = bookings.findByDateBetweenAndStatusInOrderByDateAscId(from, to,
-                        BookingStatus.active()).stream()
-                .filter(booking -> affects(period, booking))
-                .toList();
+        List<Booking> conflicts = activeBookings(period);
         if (!conflicts.isEmpty()) {
             throw new ConflictException("Hay reservas activas en esas fechas. Cancelá primero las salidas o viajes.",
                     Map.of("bookings", conflicts.stream().map(AffectedBookingResponse::from).toList()));
@@ -87,6 +86,21 @@ public class BlockedPeriodService {
         blockedPeriods.delete(period);
         blockedPeriods.flush();
         generation.generateForCurrentCompany();
+    }
+
+    private BlockedPeriod newPeriod(Long offeringId, LocalDate from, LocalDate to, String reason) {
+        if (from.isBefore(LocalDate.now(clock))) {
+            throw new BusinessRuleException("No se pueden bloquear días pasados.");
+        }
+        Offering offering = offeringId == null ? null : offerings.getActiveById(offeringId);
+        return new BlockedPeriod(offering, from, to, reason);
+    }
+
+    private List<Booking> activeBookings(BlockedPeriod period) {
+        return bookings.findByDateBetweenAndStatusInOrderByDateAscId(period.getStartDate(), period.getEndDate(),
+                        BookingStatus.active()).stream()
+                .filter(booking -> affects(period, booking))
+                .toList();
     }
 
     /** Empty slots are deleted (they come back if the block is removed); slots with history are cancelled. */

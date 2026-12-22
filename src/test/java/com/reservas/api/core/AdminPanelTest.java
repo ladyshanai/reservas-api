@@ -169,6 +169,32 @@ class AdminPanelTest {
     }
 
     @Test
+    void theBookingsInTheWayOfABlockCanBeSeenBeforeTryingIt() throws Exception {
+        createRule(weekday, "03:00", 4);
+        book(slotOn(day), 1);
+        Offering exclusive = data.exclusiveOffering(companyId);
+
+        affectedBookings(day, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].customerPhone").value(phone));
+        affectedBookings(day, doorToDoor.getId()).andExpect(jsonPath("$.length()").value(1));
+        affectedBookings(day, exclusive.getId()).andExpect(jsonPath("$.length()").value(0));
+        affectedBookings(day.plusDays(1), null).andExpect(jsonPath("$.length()").value(0));
+        affectedBookings(LocalDate.now(clock).minusDays(1), null).andExpect(status().isUnprocessableContent());
+
+        // Looking changes nothing.
+        agendaSlots(day).andExpect(jsonPath("$.slots.length()").value(1));
+        mvc.perform(get("/api/v1/admin/blocked-periods").with(as(admin)))
+                .andExpect(jsonPath("$.length()").value(0));
+
+        AuthenticatedUser otherAdmin = data.admin(data.newCompany());
+        mvc.perform(get("/api/v1/admin/blocked-periods/affected-bookings").param("startDate", day.toString())
+                        .param("endDate", day.toString()).with(as(otherAdmin)))
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
     void blockingDeletesEmptySlotsAndUnblockingBringsThemBack() throws Exception {
         createRule(weekday, "03:00", 4);
         slotOn(day);
@@ -269,6 +295,8 @@ class AdminPanelTest {
     void thePanelNeedsTheAdminSession() throws Exception {
         mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString())).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/admin/blocked-periods")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/admin/blocked-periods/affected-bookings").param("startDate", day.toString())
+                .param("endDate", day.toString())).andExpect(status().isUnauthorized());
         for (MockHttpServletRequestBuilder write : new MockHttpServletRequestBuilder[] {
                 post("/api/v1/admin/blocked-periods"),
                 patch("/api/v1/admin/slots/{id}", 1L),
@@ -327,6 +355,15 @@ class AdminPanelTest {
                 {"date":"%s","requestedTime":"14:00","direction":"RETURN","passengers":1,
                  "originAddress":"Ezeiza","destinationAddress":"Rojas",%s}""".formatted(date, customer(phone)))
                 .andExpect(status().isCreated());
+    }
+
+    private ResultActions affectedBookings(LocalDate date, Long offeringId) throws Exception {
+        var request = get("/api/v1/admin/blocked-periods/affected-bookings").param("startDate", date.toString())
+                .param("endDate", date.toString()).with(as(admin));
+        if (offeringId != null) {
+            request.param("offeringId", offeringId.toString());
+        }
+        return mvc.perform(request);
     }
 
     private ResultActions block(LocalDate date, Long offeringId) throws Exception {

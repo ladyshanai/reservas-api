@@ -111,6 +111,28 @@ class AdminDoorToDoorBookingsTest {
     }
 
     @Test
+    void marksTheDaysThatHaveBookingsWithoutCancelledOnesNorParcels() throws Exception {
+        Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
+        book(slotId, 1, PublicClient.newPhone());
+        book(slotId, 2, PublicClient.newPhone());
+        String phone = PublicClient.newPhone();
+        String cancelled = codeOf(book(data.slot(companyId, doorToDoor, day.plusDays(1), 4).getId(), 1, phone));
+        client.changeStatus(cancelled, phone, "CANCELLED").andExpect(status().isOk());
+        requestParcel(data.slot(companyId, doorToDoor, day.plusDays(2), 4).getId(), PublicClient.newPhone());
+
+        bookedDays(day, day.plusDays(6), admin)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].date").value(day.toString()))
+                .andExpect(jsonPath("$[0].bookings").value(2));
+        bookedDays(day, day.plusDays(6), data.admin(data.newCompany()))
+                .andExpect(jsonPath("$.length()").value(0));
+        bookedDays(day, day.plusDays(365), admin).andExpect(status().isUnprocessableContent());
+        mvc.perform(get(URL + "/days").param("from", day.toString()).param("to", day.toString()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void anotherCompanySeesNothing() throws Exception {
         Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
         book(slotId, 1, PublicClient.newPhone());
@@ -132,6 +154,11 @@ class AdminDoorToDoorBookingsTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private ResultActions bookedDays(LocalDate from, LocalDate to, AuthenticatedUser user) throws Exception {
+        return mvc.perform(get(URL + "/days").param("from", from.toString()).param("to", to.toString())
+                .with(as(user)));
+    }
 
     private ResultActions dayBookings(LocalDate date, String status) throws Exception {
         var request = get(URL).param("date", date.toString()).with(as(admin));

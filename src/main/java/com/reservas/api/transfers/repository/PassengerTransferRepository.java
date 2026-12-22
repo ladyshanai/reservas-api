@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.transfers.domain.BookedDay;
 import com.reservas.api.transfers.domain.PassengerTransfer;
 
 public interface PassengerTransferRepository extends JpaRepository<PassengerTransfer, Long> {
@@ -30,4 +31,16 @@ public interface PassengerTransferRepository extends JpaRepository<PassengerTran
             where s.date = :date and (:status is null or b.status = :status)
             order by s.departureTime, s.id, b.id""")
     List<PassengerTransfer> findDayBookings(@Param("date") LocalDate date, @Param("status") BookingStatus status);
+
+    /** Days with door-to-door bookings in those statuses (current company), and how many each one has. */
+    @Query("""
+            select new com.reservas.api.transfers.domain.BookedDay(s.date, count(t))
+            from PassengerTransfer t
+            join t.booking b
+            join b.slot s
+            where s.date between :from and :to and b.status in :statuses
+            group by s.date
+            order by s.date""")
+    List<BookedDay> countBookingsByDay(@Param("from") LocalDate from, @Param("to") LocalDate to,
+                                       @Param("statuses") Collection<BookingStatus> statuses);
 }
