@@ -57,8 +57,8 @@ public class Rate extends TenantEntity {
     }
 
     public Rate(Offering offering, String variant, BigDecimal amount, LocalDate validFrom) {
-        if (amount == null || amount.signum() < 0) {
-            throw new BusinessRuleException("El precio no puede ser negativo.");
+        if (amount == null || amount.signum() <= 0) {
+            throw new BusinessRuleException("El precio debe ser mayor a cero.");
         }
         this.offering = Objects.requireNonNull(offering, "offering");
         this.variant = Objects.requireNonNull(variant, "variant");

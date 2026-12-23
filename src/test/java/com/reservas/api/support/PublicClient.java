@@ -17,6 +17,8 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.jayway.jsonpath.JsonPath;
 
+import com.reservas.api.common.web.IdempotencyKey;
+
 /**
  * A customer without an account using the public API of one company.
  * Each request comes from a different IP unless one is fixed, so the daily limit per IP
@@ -57,6 +59,12 @@ public final class PublicClient {
     /** POST of JSON to a public resource, with the CSRF token as the frontend sends it. */
     public ResultActions send(String path, String json) throws Exception {
         return mvc.perform(post(url(path)).with(clientAddress()).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    /** Same, with the identifier the frontend gives to each booking request. */
+    public ResultActions send(String path, String json, String requestId) throws Exception {
+        return mvc.perform(post(url(path)).with(clientAddress()).with(csrf()).header(IdempotencyKey.HEADER, requestId)
+                .contentType(MediaType.APPLICATION_JSON).content(json));
     }
 
     public ResultActions lookUp(String code, String phone) throws Exception {

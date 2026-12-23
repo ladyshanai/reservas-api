@@ -1,5 +1,6 @@
 package com.reservas.api.transfers.repository;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -35,4 +36,9 @@ public interface ParcelRepository extends JpaRepository<Parcel, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Parcel p where p.booking.id = :bookingId")
     Optional<Parcel> findByBookingIdForUpdate(Long bookingId);
+
+    long countByBookingStatus(BookingStatus status);
+
+    /** In that status although their day already passed. */
+    long countByBookingStatusAndBookingDateBefore(BookingStatus status, LocalDate date);
 }

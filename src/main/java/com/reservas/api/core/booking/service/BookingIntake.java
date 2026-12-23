@@ -18,8 +18,7 @@ import com.reservas.api.core.booking.domain.Customer;
 import com.reservas.api.core.booking.repository.BookingRepository;
 
 /**
- * Gate for every new booking made without an account: enforces the daily limit per phone and per IP
- * and hands out a unique booking code. Cancelled bookings also count, so the limit cannot be dodged.
+ * Gate for every new booking: enforces the daily limit per phone and per IP and hands out a unique booking code. Cancelled bookings also count, so the limit cannot be dodged.
  * The phone count comes from the database; the IP count is kept in memory, so IPs are never stored.
  */
 @Component
@@ -48,16 +47,31 @@ public class BookingIntake {
      */
     public String admit(Customer customer, String clientIp) {
         LocalDate today = LocalDate.now(clock);
-        Instant startOfDay = today.atStartOfDay(clock.getZone()).toInstant();
         String ipKey = tenant.companyId().orElseThrow() + "|" + clientIp;
-        if (requestsToday(ipKey, today) >= dailyLimit
-                || bookings.countByCustomerPhoneAndCreatedAtGreaterThanEqual(customer.getPhone(), startOfDay)
-                        >= dailyLimit) {
+        if (requestsToday(ipKey, today) >= dailyLimit || isPhoneAtLimit(customer, today)) {
             throw new RequestLimitExceededException(
                     "Llegaste al límite de " + dailyLimit + " reservas por día. Probá de nuevo mañana.");
         }
         countAfterCommit(ipKey, today);
         return newCode();
+    }
+
+    /**
+     * Same as {@link #admit}, for a booking the company makes for a customer. The limit per phone still holds;
+     * the one per IP does not, because all of these come from the company's own connection.
+     */
+    public String admitManual(Customer customer) {
+        if (isPhoneAtLimit(customer, LocalDate.now(clock))) {
+            throw new RequestLimitExceededException(
+                    "Ese teléfono ya llegó al límite de " + dailyLimit + " reservas por día.");
+        }
+        return newCode();
+    }
+
+    private boolean isPhoneAtLimit(Customer customer, LocalDate today) {
+        Instant startOfDay = today.atStartOfDay(clock.getZone()).toInstant();
+        return bookings.countByCustomerPhoneAndCreatedAtGreaterThanEqual(customer.getPhone(), startOfDay)
+                >= dailyLimit;
     }
 
     private String newCode() {

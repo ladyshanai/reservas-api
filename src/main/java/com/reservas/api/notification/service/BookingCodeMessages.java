@@ -2,6 +2,7 @@ package com.reservas.api.notification.service;
 
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -31,7 +32,7 @@ public class BookingCodeMessages {
                 .append(" (").append(booking.offeringName()).append(", ").append(DATE.format(booking.date()))
                 .append(").");
         if (booking.paymentDueAt() != null) {
-            text.append(" Pagala antes de las ").append(time(booking.paymentDueAt()))
+            text.append(" Pagala antes de las ").append(deadline(booking.paymentDueAt()))
                     .append(" para confirmarla.");
         }
         return text.append(" Consultala en ").append(lookupUrl)
@@ -44,7 +45,9 @@ public class BookingCodeMessages {
         return code.substring(0, half) + " " + code.substring(half);
     }
 
-    private String time(Instant instant) {
-        return TIME.format(instant.atZone(zone));
+    /** "15:40 del 21/12/2026": the time to pay may end on another day. */
+    private String deadline(Instant instant) {
+        ZonedDateTime due = instant.atZone(zone);
+        return TIME.format(due) + " del " + DATE.format(due);
     }
 }

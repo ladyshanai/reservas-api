@@ -49,16 +49,18 @@ public class AgendaService {
     private final ParcelRepository parcels;
     private final ExclusiveTripRepository exclusiveTrips;
     private final ParcelIntakeClosureRepository parcelClosures;
+    private final AdminExclusiveTripResponses tripResponses;
 
     public AgendaService(SlotRepository slots, BookingRepository bookings, PassengerTransferRepository transfers,
                          ParcelRepository parcels, ExclusiveTripRepository exclusiveTrips,
-                         ParcelIntakeClosureRepository parcelClosures) {
+                         ParcelIntakeClosureRepository parcelClosures, AdminExclusiveTripResponses tripResponses) {
         this.slots = slots;
         this.bookings = bookings;
         this.transfers = transfers;
         this.parcels = parcels;
         this.exclusiveTrips = exclusiveTrips;
         this.parcelClosures = parcelClosures;
+        this.tripResponses = tripResponses;
     }
 
     @Transactional(readOnly = true)
@@ -73,24 +75,27 @@ public class AgendaService {
         List<Parcel> dayParcels = bookingIds.isEmpty() ? List.of() : parcels.findByBookingIdInOrderById(bookingIds);
         Set<Long> closedToParcels = daySlots.isEmpty() ? Set.of() : parcelClosures.findClosedSlotIdsBetween(date, date);
 
-        List<AgendaSlot> agendaSlots = daySlots.stream().map(slot -> new AgendaSlot(
-                AdminSlotResponse.from(slot),
-                slot.getOffering().getName(),
-                dayBookings.stream()
-                        .filter(booking -> booking.getSlot().getId().equals(slot.getId()))
-                        .filter(booking -> transferByBooking.containsKey(booking.getId()))
-                        .map(booking -> passenger(booking, transferByBooking.get(booking.getId())))
-                        .toList(),
-                dayParcels.stream()
-                        .filter(parcel -> parcel.getBooking().getSlot().getId().equals(slot.getId()))
-                        .map(AdminParcelResponse::from)
-                        .toList(),
-                closedToParcels.contains(slot.getId())))
+        // Slots left over from a deactivated rule are only shown while someone travels on them.
+        Set<Long> slotsInUse = dayBookings.stream().map(booking -> booking.getSlot().getId())
+                .collect(Collectors.toSet());
+        List<AgendaSlot> agendaSlots = daySlots.stream()
+                .filter(slot -> slot.isFromActiveRule() || slotsInUse.contains(slot.getId()))
+                .map(slot -> new AgendaSlot(
+                        AdminSlotResponse.from(slot),
+                        slot.getOffering().getName(),
+                        dayBookings.stream()
+                                .filter(booking -> booking.getSlot().getId().equals(slot.getId()))
+                                .filter(booking -> transferByBooking.containsKey(booking.getId()))
+                                .map(booking -> passenger(booking, transferByBooking.get(booking.getId())))
+                                .toList(),
+                        dayParcels.stream()
+                                .filter(parcel -> parcel.getBooking().getSlot().getId().equals(slot.getId()))
+                                .map(AdminParcelResponse::from)
+                                .toList(),
+                        closedToParcels.contains(slot.getId())))
                 .toList();
-        List<AdminExclusiveTripResponse> trips = exclusiveTrips
-                .findByBookingDateAndBookingStatusInOrderById(date, SHOWN_EXCLUSIVE).stream()
-                .map(AdminExclusiveTripResponse::from)
-                .toList();
+        List<AdminExclusiveTripResponse> trips = tripResponses.of(
+                exclusiveTrips.findByBookingDateAndBookingStatusInOrderById(date, SHOWN_EXCLUSIVE));
         return new AgendaResponse(date, agendaSlots, trips);
     }
 

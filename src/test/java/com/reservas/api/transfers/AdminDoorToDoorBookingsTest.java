@@ -3,7 +3,11 @@ package com.reservas.api.transfers;
 import static com.reservas.api.support.AuthHelper.as;
 import static com.reservas.api.support.PublicClient.codeOf;
 import static com.reservas.api.support.PublicClient.customer;
+import static com.reservas.api.support.PublicClient.longAt;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -16,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -35,11 +41,13 @@ class AdminDoorToDoorBookingsTest {
 
     private final MockMvc mvc;
     private final TestData data;
+    private final JdbcTemplate jdbc;
     private final Clock clock;
 
-    AdminDoorToDoorBookingsTest(MockMvc mvc, TestData data, Clock clock) {
+    AdminDoorToDoorBookingsTest(MockMvc mvc, TestData data, JdbcTemplate jdbc, Clock clock) {
         this.mvc = mvc;
         this.data = data;
+        this.jdbc = jdbc;
         this.clock = clock;
     }
 
@@ -153,7 +161,73 @@ class AdminDoorToDoorBookingsTest {
                 .andExpect(jsonPath("$.detail").exists());
     }
 
+    @Test
+    void cancelsABookingPaidOrNotAndFreesItsSeats() throws Exception {
+        Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
+        String paidPhone = PublicClient.newPhone();
+        ResultActions paid = book(slotId, 2, paidPhone);
+        client.pay(codeOf(paid), paidPhone);
+        ResultActions pending = book(slotId, 1, PublicClient.newPhone());
+        assertThat(bookedSeats(slotId)).isEqualTo(3);
+
+        changeStatus(admin, idOf(paid), "CANCELLED")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        assertThat(bookedSeats(slotId)).isEqualTo(1);
+        changeStatus(admin, idOf(pending), "CANCELLED").andExpect(status().isOk());
+        assertThat(bookedSeats(slotId)).isZero();
+
+        client.lookUp(codeOf(paid), paidPhone).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
+        // What was paid stays on record: the refund is settled with the customer.
+        assertThat(jdbc.queryForObject("SELECT status FROM payment WHERE booking_id = ?", String.class, idOf(paid)))
+                .isEqualTo("APPROVED");
+    }
+
+    @Test
+    void askedTwiceItFreesTheSeatsOnce() throws Exception {
+        Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
+        book(slotId, 1, PublicClient.newPhone());
+        Long bookingId = idOf(book(slotId, 2, PublicClient.newPhone()));
+
+        changeStatus(admin, bookingId, "CANCELLED").andExpect(status().isOk());
+        changeStatus(admin, bookingId, "CANCELLED")
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("La reserva ya no se puede cancelar."));
+
+        assertThat(bookedSeats(slotId)).isEqualTo(1);
+    }
+
+    @Test
+    void onlyCancelsBookingsOfItsOwnCompanyThatHaveNotLeft() throws Exception {
+        Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
+        Long bookingId = idOf(book(slotId, 1, PublicClient.newPhone()));
+
+        changeStatus(admin, bookingId, "CONFIRMED").andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("Solo se puede cancelar la reserva."));
+        changeStatus(data.admin(data.newCompany()), bookingId, "CANCELLED").andExpect(status().isNotFound());
+        mvc.perform(patch(URL + "/{id}", bookingId).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"CANCELLED\"}")).andExpect(status().isUnauthorized());
+
+        jdbc.update("UPDATE slot SET slot_date = ? WHERE id = ?", LocalDate.now(clock).minusDays(1), slotId);
+        changeStatus(admin, bookingId, "CANCELLED").andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("La salida ya partió: no se puede cancelar."));
+        assertThat(bookedSeats(slotId)).isEqualTo(1);
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private ResultActions changeStatus(AuthenticatedUser user, Long bookingId, String status) throws Exception {
+        return mvc.perform(patch(URL + "/{id}", bookingId).with(as(user)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"%s\"}".formatted(status)));
+    }
+
+    private int bookedSeats(Long slotId) {
+        return jdbc.queryForObject("SELECT booked_seats FROM slot WHERE id = ?", Integer.class, slotId);
+    }
+
+    private static Long idOf(ResultActions booked) throws Exception {
+        return longAt(booked, "$.booking.id");
+    }
 
     private ResultActions bookedDays(LocalDate from, LocalDate to, AuthenticatedUser user) throws Exception {
         return mvc.perform(get(URL + "/days").param("from", from.toString()).param("to", to.toString())

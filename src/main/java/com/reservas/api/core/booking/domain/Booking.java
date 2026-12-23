@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
@@ -66,6 +67,10 @@ public class Booking extends TenantEntity {
     /** Until when an unpaid booking holds its seats (or day). Null for bookings that are not paid online. */
     @Column(name = "payment_due_at")
     private Instant paymentDueAt;
+
+    /** Identifies the request that made it, so a retry does not book twice. Null if the client sent none. */
+    @Column(name = "request_id", updatable = false)
+    private UUID requestId;
 
     @Column(name = "created_at", nullable = false, updatable = false, insertable = false)
     private Instant createdAt;
@@ -140,6 +145,12 @@ public class Booking extends TenantEntity {
         booking.seats = 0;
         booking.status = BookingStatus.REQUESTED;
         return booking;
+    }
+
+    /** Remembers the request that makes this booking, before saving it. */
+    public Booking requestedAs(UUID requestId) {
+        this.requestId = requestId;
+        return this;
     }
 
     /** The company sets (or corrects) the price while the customer has not answered yet. */

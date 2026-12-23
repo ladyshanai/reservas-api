@@ -64,7 +64,7 @@ class ConcurrentBookingTest {
         List<NewBooking> customers = new ArrayList<>();
         for (int i = 0; i < CUSTOMERS; i++) {
             customers.add(new NewBooking(new Customer("Cliente " + i, PublicClient.newPhone(), null), "10.1.0." + i,
-                    ContactChannel.WHATSAPP));
+                    ContactChannel.WHATSAPP, null));
         }
 
         CountDownLatch start = new CountDownLatch(1);

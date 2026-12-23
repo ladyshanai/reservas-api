@@ -48,7 +48,7 @@ public class AdminParcelService {
         return parcel;
     }
 
-    /** Picked up (PICKED_UP), delivered (COMPLETED) or rejected (REJECTED). */
+    /** Picked up (PICKED_UP), delivered (COMPLETED), rejected (REJECTED) or cancelled (CANCELLED). */
     @Transactional
     public Parcel changeStatus(Long parcelId, BookingStatus newStatus) {
         Parcel parcel = find(parcelId);
@@ -57,10 +57,22 @@ public class AdminParcelService {
             case PICKED_UP -> booking.markPickedUp();
             case COMPLETED -> booking.markDelivered();
             case REJECTED -> booking.reject();
-            default -> throw new BusinessRuleException("Solo se puede marcar retirado, entregado o rechazado.");
+            case CANCELLED -> cancelConfirmed(booking);
+            default -> throw new BusinessRuleException("Solo se puede marcar retirado, entregado, rechazado o cancelado.");
         }
         parcel.getPhotos().size();
         return parcel;
+    }
+
+    /**
+     * Unlike the customer, the company may also cancel after the departure: it is the only way to close
+     * a parcel that was never picked up. Requests and quotes are rejected instead.
+     */
+    private static void cancelConfirmed(Booking booking) {
+        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+            throw new BusinessRuleException("Solo se puede cancelar un envío confirmado que todavía no se retiró.");
+        }
+        booking.cancel();
     }
 
     private Parcel find(Long parcelId) {

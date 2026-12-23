@@ -73,7 +73,7 @@ class ParcelSearchTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"Gómez", "Ana Gómez", "24", "2474 999", "%", "_", "-", "' or 1=1 --"})
+    @ValueSource(strings = {"Gómez", "Ana Gómez", "11", "2474 999", "%", "_", "-", "' or 1=1 --"})
     void doesNotFindWhatDoesNotMatch(String text) throws Exception {
         request(day, "Ana Pérez Ñandú", ANA_PHONE);
 
@@ -127,6 +127,27 @@ class ParcelSearchTest {
     }
 
     @Test
+    void filtersByTravelDatesBothIncludedAndEitherOneOpen() throws Exception {
+        request(day, "Primera", PublicClient.newPhone());
+        request(day.plusDays(1), "Segunda", PublicClient.newPhone());
+        request(day.plusDays(2), "Tercera", PublicClient.newPhone());
+
+        searchDates(null, day.plusDays(1), day.plusDays(2)).andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.countByStatus.REQUESTED").value(2));
+        searchDates(null, day.plusDays(1), day.plusDays(1)).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].customer.name").value("Segunda"));
+        searchDates(null, day.plusDays(2), null).andExpect(jsonPath("$.total").value(1));
+        searchDates(null, null, day.plusDays(1)).andExpect(jsonPath("$.total").value(2));
+        searchDates("primera", day.plusDays(1), null).andExpect(jsonPath("$.total").value(0));
+    }
+
+    @Test
+    void rejectsDatesThatEndBeforeTheyStart() throws Exception {
+        searchDates(null, day, day.minusDays(1)).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("La fecha «Hasta» no puede ser anterior a «Desde»."));
+    }
+
+    @Test
     void isOnlyForTheAdminOfThatCompany() throws Exception {
         request(day, "Ana Pérez", ANA_PHONE);
 
@@ -157,6 +178,12 @@ class ParcelSearchTest {
         return mvc.perform(post(URL).with(as(admin)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"text\":%s,\"status\":%s,\"page\":%d,\"size\":%d}"
                         .formatted(quoted(text), quoted(status), page, size)));
+    }
+
+    private ResultActions searchDates(String text, LocalDate from, LocalDate to) throws Exception {
+        return mvc.perform(post(URL).with(as(admin)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":%s,\"from\":%s,\"to\":%s,\"page\":0,\"size\":20}".formatted(quoted(text),
+                        quoted(from == null ? null : from.toString()), quoted(to == null ? null : to.toString()))));
     }
 
     private static String quoted(String value) {

@@ -37,6 +37,13 @@ public class Company {
     @Column(name = "secondary_color", length = 7)
     private String secondaryColor;
 
+    /** Shown to customers on the website. Null when the company does not publish it. */
+    @Column(length = 30)
+    private String whatsapp;
+
+    @Column(length = 254)
+    private String email;
+
     @Column(nullable = false)
     private boolean active = true;
 
@@ -52,12 +59,24 @@ public class Company {
         this.name = Objects.requireNonNull(name, "name");
     }
 
+    /** Public contact data; a blank value stops showing it. */
+    public void changeContact(String whatsapp, String email) {
+        this.whatsapp = blankToNull(whatsapp);
+        this.email = blankToNull(email);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
+    }
+
     public Long getId() { return id; }
     public String getSlug() { return slug; }
     public String getName() { return name; }
     public String getLogoUrl() { return logoUrl; }
     public String getPrimaryColor() { return primaryColor; }
     public String getSecondaryColor() { return secondaryColor; }
+    public String getWhatsapp() { return whatsapp; }
+    public String getEmail() { return email; }
     public boolean isActive() { return active; }
     public Instant getCreatedAt() { return createdAt; }
 }

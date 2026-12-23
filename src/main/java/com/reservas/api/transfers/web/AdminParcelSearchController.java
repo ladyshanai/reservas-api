@@ -23,6 +23,6 @@ public class AdminParcelSearchController {
     @PostMapping("/api/v1/admin/parcel-searches")
     public ParcelPageResponse search(@Valid @RequestBody ParcelSearchRequest request) {
         return ParcelPageResponse.from(
-                service.search(request.text(), request.status(), request.page(), request.size()));
+                service.search(request.toSearch(), request.status(), request.page(), request.size()));
     }
 }

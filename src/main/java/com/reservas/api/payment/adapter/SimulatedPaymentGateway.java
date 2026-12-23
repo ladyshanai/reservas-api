@@ -11,10 +11,10 @@ import com.reservas.api.payment.port.PaymentGateway;
 
 /**
  * Test payment provider: every payment is approved and the customer goes straight back to the
- * result page. Used until the Mercado Pago integration exists. Never use it in production.
+ * result page. Only for development: {@code SimulatedProvidersCheck} stops the application if it is chosen in production.
  */
 @Component
-@ConditionalOnProperty(name = "app.payments.provider", havingValue = "simulated", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.payments.provider", havingValue = "simulated")
 public class SimulatedPaymentGateway implements PaymentGateway {
 
     private static final Logger log = LoggerFactory.getLogger(SimulatedPaymentGateway.class);
@@ -31,7 +31,17 @@ public class SimulatedPaymentGateway implements PaymentGateway {
     }
 
     @Override
-    public PaymentOutcome outcomeOf(String externalId) {
+    public PaymentOutcome outcomeOf(Charge charge) {
         return PaymentOutcome.APPROVED;
+    }
+
+    @Override
+    public PaymentOutcome close(Charge charge) {
+        return PaymentOutcome.CLOSED;
+    }
+
+    @Override
+    public RefundOutcome refund(Charge charge) {
+        return RefundOutcome.DONE;
     }
 }

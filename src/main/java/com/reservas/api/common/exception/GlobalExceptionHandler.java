@@ -1,10 +1,13 @@
 package com.reservas.api.common.exception;
 
+import java.sql.SQLException;
+import java.time.DateTimeException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -30,6 +33,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    private static final String INVALID_DATA = "Hay datos inválidos en el pedido.";
+    /** SQLSTATE class 22 (data exception) and code 23505 (unique violation), standard in PostgreSQL. */
+    private static final String INVALID_VALUE_CLASS = "22";
+    private static final String UNIQUE_VIOLATION = "23505";
+
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<ProblemDetail> handleBusiness(BusinessException ex) {
         log.warn("Error de negocio ({}): {}", ex.getStatus().value(), ex.getMessage());
@@ -44,6 +52,32 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         log.warn("Cambio concurrente: {}", ex.getMessage());
         return respond(ErrorResponses.of(HttpStatus.CONFLICT,
                 "La reserva cambió mientras la procesábamos. Probá de nuevo."));
+    }
+
+    /**
+     * The database rejected the data. Two cases are the request's fault: a value it cannot store (an impossible
+     * date, a null character) and a row that another request created at the same time. The rest are bugs.
+     */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    ResponseEntity<ProblemDetail> handleRejectedByDatabase(DataIntegrityViolationException ex) {
+        String sqlState = ex.getMostSpecificCause() instanceof SQLException sql ? sql.getSQLState() : null;
+        if (sqlState != null && sqlState.startsWith(INVALID_VALUE_CLASS)) {
+            log.warn("Valor que la base no acepta (SQLSTATE {})", sqlState);
+            return respond(ErrorResponses.of(HttpStatus.BAD_REQUEST, INVALID_DATA));
+        }
+        if (UNIQUE_VIOLATION.equals(sqlState)) {
+            log.warn("Pedido repetido al mismo tiempo (SQLSTATE {})", sqlState);
+            return respond(ErrorResponses.of(HttpStatus.CONFLICT,
+                    "Ya estábamos procesando ese pedido. Actualizá la página antes de probar de nuevo."));
+        }
+        return handleUnexpected(ex);
+    }
+
+    /** A date so far away that the calendar cannot add days to it. Logged whole, in case it is a bug. */
+    @ExceptionHandler(DateTimeException.class)
+    ResponseEntity<ProblemDetail> handleImpossibleDate(DateTimeException ex) {
+        log.warn("Fecha fuera del calendario", ex);
+        return respond(ErrorResponses.of(HttpStatus.BAD_REQUEST, INVALID_DATA));
     }
 
     @ExceptionHandler(AuthenticationException.class)
@@ -71,7 +105,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         for (FieldError error : ex.getBindingResult().getFieldErrors()) {
             errors.putIfAbsent(error.getField(), error.getDefaultMessage());
         }
-        ProblemDetail problem = ErrorResponses.of(HttpStatus.BAD_REQUEST, "Hay datos inválidos en el pedido.");
+        ProblemDetail problem = ErrorResponses.of(HttpStatus.BAD_REQUEST, INVALID_DATA);
         problem.setProperty("errors", errors);
         return ResponseEntity.badRequest().body(problem);
     }

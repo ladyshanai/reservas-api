@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Function;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -13,6 +15,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
@@ -24,10 +27,13 @@ import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.phone.PhoneFormat;
 import com.reservas.api.common.web.ClientIp;
+import com.reservas.api.common.web.IdempotencyKey;
 import com.reservas.api.common.web.PublicApi;
 import com.reservas.api.common.web.dto.CalendarDayResponse;
 import com.reservas.api.core.booking.web.dto.CustomerRequest;
 import com.reservas.api.core.slot.web.dto.SlotResponse;
+import com.reservas.api.transfers.service.BookingRetries;
+import com.reservas.api.transfers.service.CustomerBooking;
 import com.reservas.api.transfers.service.CustomerBookingService;
 import com.reservas.api.transfers.service.CustomerBookingService.BookingAccess;
 import com.reservas.api.transfers.service.DoorToDoorBookingService;
@@ -62,27 +68,30 @@ public class PublicBookingController {
     private final ParcelPhotoService parcelPhotos;
     private final ExclusiveTripService exclusiveTrips;
     private final CustomerBookingService customerBookings;
+    private final BookingRetries retries;
     private final PhoneFormat phones;
 
     public PublicBookingController(DoorToDoorBookingService doorToDoor, ParcelService parcels,
                                    ParcelSlotService parcelSlots, ParcelPhotoService parcelPhotos,
                                    ExclusiveTripService exclusiveTrips, CustomerBookingService customerBookings,
-                                   PhoneFormat phones) {
+                                   BookingRetries retries, PhoneFormat phones) {
         this.doorToDoor = doorToDoor;
         this.parcels = parcels;
         this.parcelSlots = parcelSlots;
         this.parcelPhotos = parcelPhotos;
         this.exclusiveTrips = exclusiveTrips;
         this.customerBookings = customerBookings;
+        this.retries = retries;
         this.phones = phones;
     }
 
     @PostMapping("/bookings")
     @ResponseStatus(HttpStatus.CREATED)
-    public CustomerBookingResponse bookDoorToDoor(@Valid @RequestBody CreateDoorToDoorBookingRequest request,
-                                                  HttpServletRequest http) {
-        return CustomerBookingResponse.from(doorToDoor.book(newBooking(request.customer(), http),
-                request.toCommand()));
+    public CustomerBookingResponse bookDoorToDoor(
+            @Valid @RequestBody CreateDoorToDoorBookingRequest request,
+            @RequestHeader(name = IdempotencyKey.HEADER, required = false) UUID requestId, HttpServletRequest http) {
+        return bookOnce(newBooking(request.customer(), requestId, http),
+                booking -> doorToDoor.book(booking, request.toCommand()));
     }
 
     /** Departures that still take parcels (full of passengers or not). */
@@ -103,10 +112,11 @@ public class PublicBookingController {
 
     @PostMapping("/parcels")
     @ResponseStatus(HttpStatus.CREATED)
-    public CustomerBookingResponse requestParcel(@Valid @RequestBody CreateParcelRequest request,
-                                                 HttpServletRequest http) {
-        return CustomerBookingResponse.from(parcels.request(newBooking(request.customer(), http),
-                request.slotId(), request.toDetails()));
+    public CustomerBookingResponse requestParcel(
+            @Valid @RequestBody CreateParcelRequest request,
+            @RequestHeader(name = IdempotencyKey.HEADER, required = false) UUID requestId, HttpServletRequest http) {
+        return bookOnce(newBooking(request.customer(), requestId, http),
+                booking -> parcels.request(booking, request.slotId(), request.toDetails()));
     }
 
     /** One photo per request: multipart field "photo", plus the form field "phone" that proves the parcel is yours. */
@@ -138,10 +148,11 @@ public class PublicBookingController {
 
     @PostMapping("/exclusive-trips")
     @ResponseStatus(HttpStatus.CREATED)
-    public CustomerBookingResponse requestExclusiveTrip(@Valid @RequestBody CreateExclusiveTripRequest request,
-                                                        HttpServletRequest http) {
-        return CustomerBookingResponse.from(exclusiveTrips.book(newBooking(request.customer(), http),
-                request.toDetails()));
+    public CustomerBookingResponse requestExclusiveTrip(
+            @Valid @RequestBody CreateExclusiveTripRequest request,
+            @RequestHeader(name = IdempotencyKey.HEADER, required = false) UUID requestId, HttpServletRequest http) {
+        return bookOnce(newBooking(request.customer(), requestId, http),
+                booking -> exclusiveTrips.book(booking, request.toDetails()));
     }
 
     /** Looks up a booking by code and phone. A POST, so neither ends up in URLs or access logs. */
@@ -160,8 +171,13 @@ public class PublicBookingController {
                 new BookingAccess(code, request.phone(), ClientIp.of(http)), request.status()));
     }
 
-    private NewBooking newBooking(CustomerRequest customer, HttpServletRequest http) {
-        return new NewBooking(customer.toCustomer(phones), ClientIp.of(http), customer.channel());
+    private CustomerBookingResponse bookOnce(NewBooking request, Function<NewBooking, CustomerBooking> service) {
+        return CustomerBookingResponse.from(
+                retries.bookOnce(request.requestId(), request.customer(), () -> service.apply(request)));
+    }
+
+    private NewBooking newBooking(CustomerRequest customer, UUID requestId, HttpServletRequest http) {
+        return new NewBooking(customer.toCustomer(phones), ClientIp.of(http), customer.channel(), requestId);
     }
 
     private static byte[] bytesOf(MultipartFile file) {

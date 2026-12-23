@@ -23,6 +23,10 @@ spring:
         jdbc:
           # Fechas y horas se guardan en UTC; la conversión a hora argentina es tarea de la app.
           time_zone: UTC
+        type:
+          # Las horas sin fecha (salidas, horarios) se guardan tal cual, sin convertirlas: con time_zone solo,
+          # se corren 3 horas cuando el servidor o la PC no están en UTC.
+          java_time_use_direct_jdbc: true
 
   flyway:
     locations: classpath:db/migration
@@ -41,6 +45,9 @@ spring:
       max-request-size: 6MB
 
 server:
+  # Detrás de un servidor web (proxy), la IP y el HTTPS del cliente se toman de sus encabezados X-Forwarded-*.
+  # Tomcat solo le cree a un proxy de la red interna: desde internet nadie puede inventar su IP.
+  forward-headers-strategy: native
   servlet:
     session:
       # Sesión válida 8 horas sin actividad.
@@ -57,6 +64,8 @@ server:
     include-exception: false
 
 app:
+  # Dirección de la web que ven los clientes. En producción, el dominio real.
+  public-url: ${APP_PUBLIC_URL:http://localhost:5173}
   cors:
     # Origen permitido del frontend (React). En producción, el dominio real.
     origin: ${APP_CORS_ORIGIN:http://localhost:5173}
@@ -77,20 +86,32 @@ app:
     # Máximo de reservas por día (todas las solicitudes, canceladas incluidas) por teléfono y por IP.
     daily-limit: 4
   payments:
-    # simulated: pago de prueba que siempre se aprueba (hasta integrar Mercado Pago).
-    provider: ${PAYMENTS_PROVIDER:simulated}
+    # Obligatorio y sin valor por defecto: si falta, la app no arranca en lugar de confirmar reservas sin cobrar.
+    # simulated: pago de prueba que siempre se aprueba. Solo para desarrollo (ver SimulatedProvidersCheck).
+    # mercadopago: cobra de verdad. Necesita MP_ACCESS_TOKEN y MP_WEBHOOK_SECRET.
+    provider: ${PAYMENTS_PROVIDER}
     # Minutos que una reserva sin pagar guarda sus lugares (o el día) antes de vencer.
     pending-minutes: 30
+    # Horas para pagar una reserva cargada desde el panel (teléfono, WhatsApp o en persona). Nunca pasa de la salida.
+    manual-pending-hours: 24
+    # Minutos extra que espera una reserva vencida si Mercado Pago todavía está revisando el pago.
+    processing-minutes: 30
+    mercadopago:
+      api-url: https://api.mercadopago.com
+      # Credenciales de la aplicación en Mercado Pago. Solo en .env o en el servidor, nunca en el repositorio.
+      access-token: ${MP_ACCESS_TOKEN:}
+      webhook-secret: ${MP_WEBHOOK_SECRET:}
     # Revisión de reservas vencidas, cada minuto.
     expiry-cron: "0 * * * * *"
   notifications:
-    # simulated: no envía nada, solo deja una línea en el log (hasta integrar el proveedor de WhatsApp/SMS).
-    provider: ${NOTIFICATIONS_PROVIDER:simulated}
+    # Obligatorio y sin valor por defecto.
+    # simulated: no envía nada, solo deja una línea en el log. Solo para desarrollo.
+    provider: ${NOTIFICATIONS_PROVIDER}
     # Los teléfonos se cargan sin código de país: se les agrega este (Argentina) y el 9 de los celulares.
     default-country-code: "54"
     mobile-prefix: "9"
     # Página donde el cliente consulta su reserva con el código y su teléfono (va en el mensaje).
-    booking-lookup-url: ${APP_PUBLIC_URL:http://localhost:5173}/mi-reserva
+    booking-lookup-url: ${app.public-url}/mi-reserva
   storage:
     # Carpeta de las fotos de paquetes. La app la crea si no existe. Nunca se sirve como archivos públicos.
     photos-dir: ${PHOTOS_DIR:./data/photos}

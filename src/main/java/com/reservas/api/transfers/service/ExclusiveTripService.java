@@ -18,6 +18,7 @@ import com.reservas.api.common.exception.ConflictException;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.core.booking.repository.BookingRepository;
+import com.reservas.api.core.booking.service.BookingCancelled;
 import com.reservas.api.core.booking.service.BookingCreated;
 import com.reservas.api.core.booking.service.BookingIntake;
 import com.reservas.api.core.booking.service.PaymentDeadline;
@@ -81,7 +82,7 @@ public class ExclusiveTripService {
         String code = intake.admit(newBooking.customer(), newBooking.clientIp());
         Booking booking = bookings.save(
                 Booking.awaitingPaymentOn(code, newBooking.customer(), offering, details.date(), price,
-                        deadline.fromNow()));
+                        deadline.fromNow()).requestedAs(newBooking.requestId()));
         ExclusiveTrip trip;
         try {
             trip = trips.saveAndFlush(new ExclusiveTrip(booking, details));
@@ -102,6 +103,7 @@ public class ExclusiveTripService {
             throw new BusinessRuleException("El viaje ya empezó: no se puede cancelar.");
         }
         trip.cancel();
+        events.publishEvent(BookingCancelled.of(trip.getBooking()));
     }
 
     private Offering offering() {

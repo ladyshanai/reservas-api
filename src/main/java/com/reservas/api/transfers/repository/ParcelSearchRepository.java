@@ -1,5 +1,6 @@
 package com.reservas.api.transfers.repository;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -82,9 +83,18 @@ public class ParcelSearchRepository {
     }
 
     private static Predicate matches(CriteriaBuilder cb, Path<Booking> booking, ParcelSearch search) {
-        if (search.matchesEverything()) {
-            return cb.conjunction();
+        List<Predicate> conditions = new ArrayList<>();
+        search.from().ifPresent(from ->
+                conditions.add(cb.greaterThanOrEqualTo(booking.<LocalDate>get("date"), from)));
+        search.to().ifPresent(to ->
+                conditions.add(cb.lessThanOrEqualTo(booking.<LocalDate>get("date"), to)));
+        if (!search.matchesAnyText()) {
+            conditions.add(matchesText(cb, booking, search));
         }
+        return cb.and(conditions.toArray(Predicate[]::new));
+    }
+
+    private static Predicate matchesText(CriteriaBuilder cb, Path<Booking> booking, ParcelSearch search) {
         Expression<String> name = cb.lower(cb.function("translate", String.class,
                 booking.get("customer").get("name"), cb.literal(ACCENTED), cb.literal(PLAIN)));
         List<Predicate> options = new ArrayList<>();

@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.reservas.api.core.booking.web.dto.AffectedBookingResponse;
 import com.reservas.api.core.offering.service.ScheduleAdminService;
 import com.reservas.api.core.offering.web.dto.CreateScheduleRequest;
 import com.reservas.api.core.offering.web.dto.ScheduleChangeResponse;
@@ -41,6 +42,12 @@ public class AdminScheduleController {
     public ScheduleResponse create(@PathVariable Long offeringId, @Valid @RequestBody CreateScheduleRequest request) {
         return ScheduleResponse.from(scheduleService.create(offeringId, request.day(), request.departureTime(),
                 request.route(), request.capacity()));
+    }
+
+    /** Customers that moving or deactivating the rule would touch. Changes nothing. */
+    @GetMapping("/api/v1/admin/schedules/{scheduleId}/affected-bookings")
+    public List<AffectedBookingResponse> affectedBookings(@PathVariable Long scheduleId) {
+        return scheduleService.affectedBookings(scheduleId).stream().map(AffectedBookingResponse::from).toList();
     }
 
     @PutMapping("/api/v1/admin/schedules/{scheduleId}")

@@ -11,6 +11,11 @@ import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
+import java.util.Collections;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -106,6 +111,19 @@ class PaymentFlowTest {
 
         client.startCheckout(code, newPhone()).andExpect(status().isNotFound());
         client.startCheckout("ZZZZZZZZ", phone).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void checkoutsAtTheSameTimeLeaveOnePayment() throws Exception {
+        String code = bookSeats(1);
+        Callable<Integer> checkout = () -> client.startCheckout(code, phone).andReturn().getResponse().getStatus();
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(6)) {
+            for (Future<Integer> answer : executor.invokeAll(Collections.nCopies(6, checkout))) {
+                assertThat(answer.get()).isIn(201, 409);
+            }
+        }
+        client.confirmPayment(code).andExpect(jsonPath("$.status").value("CONFIRMED"));
     }
 
     @Test

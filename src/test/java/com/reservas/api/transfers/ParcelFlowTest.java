@@ -24,6 +24,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -45,11 +46,13 @@ class ParcelFlowTest {
     private final MockMvc mvc;
     private final TestData data;
     private final Clock clock;
+    private final JdbcTemplate jdbc;
 
-    ParcelFlowTest(MockMvc mvc, TestData data, Clock clock) {
+    ParcelFlowTest(MockMvc mvc, TestData data, Clock clock, JdbcTemplate jdbc) {
         this.mvc = mvc;
         this.data = data;
         this.clock = clock;
+        this.jdbc = jdbc;
     }
 
     private Long companyId;
@@ -99,6 +102,55 @@ class ParcelFlowTest {
 
         client.read("/offerings/{id}/slots", slot.getOffering().getId())
                 .andExpect(jsonPath("$[0].freeSeats").value(4)); // parcels never take seats
+    }
+
+    @Test
+    void theCompanyCancelsAConfirmedParcelUntilItIsPickedUp() throws Exception {
+        ResultActions created = request(parcelBody(slot.getId(), false, null));
+        String code = codeOf(created);
+        Long parcelId = longAt(created, "$.parcel.id");
+        String onlyConfirmed = "Solo se puede cancelar un envío confirmado que todavía no se retiró.";
+
+        adminStatus(parcelId, "CANCELLED").andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value(onlyConfirmed));
+        quote(parcelId, "5000").andExpect(status().isOk());
+        client.changeStatus(code, phone, "CONFIRMED").andExpect(status().isOk());
+        mvc.perform(patch("/api/v1/admin/parcels/{id}", parcelId).with(as(data.admin(data.newCompany())))
+                .with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isNotFound());
+
+        adminStatus(parcelId, "CANCELLED").andExpect(status().isOk())
+                .andExpect(jsonPath("$.parcel.status").value("CANCELLED"));
+        client.lookUp(code, phone).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
+        adminStatus(parcelId, "CANCELLED").andExpect(status().isUnprocessableContent());
+        adminStatus(parcelId, "PICKED_UP").andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void theCompanyClosesAConfirmedParcelThatWasNeverPickedUp() throws Exception {
+        ResultActions created = request(parcelBody(slot.getId(), false, null));
+        String code = codeOf(created);
+        Long parcelId = longAt(created, "$.parcel.id");
+        quote(parcelId, "5000").andExpect(status().isOk());
+        client.changeStatus(code, phone, "CONFIRMED").andExpect(status().isOk());
+        LocalDate yesterday = LocalDate.now(clock).minusDays(1);
+        jdbc.update("UPDATE slot SET slot_date = ? WHERE id = ?", yesterday, slot.getId());
+        jdbc.update("UPDATE booking SET booking_date = ? WHERE slot_id = ?", yesterday, slot.getId());
+
+        client.changeStatus(code, phone, "CANCELLED").andExpect(status().isUnprocessableContent());
+        adminStatus(parcelId, "CANCELLED").andExpect(status().isOk())
+                .andExpect(jsonPath("$.parcel.status").value("CANCELLED"));
+    }
+
+    @Test
+    void aPickedUpParcelCannotBeCancelled() throws Exception {
+        ResultActions created = request(parcelBody(slot.getId(), false, null));
+        Long parcelId = longAt(created, "$.parcel.id");
+        quote(parcelId, "5000").andExpect(status().isOk());
+        client.changeStatus(codeOf(created), phone, "CONFIRMED").andExpect(status().isOk());
+        adminStatus(parcelId, "PICKED_UP").andExpect(status().isOk());
+
+        adminStatus(parcelId, "CANCELLED").andExpect(status().isUnprocessableContent());
     }
 
     @Test

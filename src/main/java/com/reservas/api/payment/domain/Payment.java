@@ -3,10 +3,12 @@ package com.reservas.api.payment.domain;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Set;
 
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
 import com.reservas.api.core.booking.domain.Booking;
+import com.reservas.api.core.booking.domain.BookingStatus;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -17,8 +19,9 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
-/** Online payment of a booking. One per booking: starting the checkout again reuses it. */
+/** Payment of a booking, online or collected by the company. One per booking: starting the checkout again reuses it. */
 @Entity
 @Table(name = "payment")
 public class Payment extends TenantEntity {
@@ -43,6 +46,22 @@ public class Payment extends TenantEntity {
     @Column(nullable = false, length = 3)
     private String currency;
 
+    /** Page of the open checkout. Null once the company collected the payment itself, or in older payments. */
+    @Column(name = "checkout_url", length = 500)
+    private String checkoutUrl;
+
+    @Column(name = "refunded_at")
+    private Instant refundedAt;
+
+    /** The admin who gave the money back from the panel. Null if it was done at the provider. */
+    @Column(name = "refunded_by")
+    private Long refundedBy;
+
+    /** The provider's notice, the customer and the company may all change it at once: only one wins. */
+    @Version
+    @Column(nullable = false)
+    private long version;
+
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt;
 
@@ -61,7 +80,69 @@ public class Payment extends TenantEntity {
     }
 
     /** A new checkout at the provider (first attempt or a retry). */
-    public void startCheckout(String provider, String externalId) {
+    public void startCheckout(String provider, String externalId, String checkoutUrl) {
+        assign(provider, externalId);
+        this.checkoutUrl = Objects.requireNonNull(checkoutUrl, "checkoutUrl");
+    }
+
+    /**
+     * The customer paid the company directly, always the whole amount. It replaces an online checkout that
+     * was started and not paid. The reference keeps who recorded it.
+     */
+    public void collect(ManualPaymentMethod method, Long recordedByUserId) {
+        assign(method.name(), "user-" + Objects.requireNonNull(recordedByUserId, "recordedByUserId"));
+        this.checkoutUrl = null;
+        approve();
+    }
+
+    public void approve() {
+        requireOneOf(PaymentStatus.PENDING);
+        this.status = PaymentStatus.APPROVED;
+    }
+
+    public void expire() {
+        requireOneOf(PaymentStatus.PENDING);
+        this.status = PaymentStatus.EXPIRED;
+    }
+
+    /** The money arrived when the booking could no longer be confirmed. */
+    public void oweRefund() {
+        requireOneOf(PaymentStatus.PENDING, PaymentStatus.EXPIRED);
+        this.status = PaymentStatus.TO_REFUND;
+    }
+
+    /**
+     * The company may give the money back: it owes it, or the booking it paid for was cancelled.
+     * A booking still standing has to be cancelled first, so nobody travels for free by mistake.
+     */
+    public boolean isRefundable() {
+        return status == PaymentStatus.TO_REFUND
+                || status == PaymentStatus.APPROVED && booking.getStatus() == BookingStatus.CANCELLED;
+    }
+
+    /** Keeps who asked for the refund from the panel. */
+    public void refundRequestedBy(Long userId) {
+        this.refundedBy = Objects.requireNonNull(userId, "userId");
+    }
+
+    /** The whole amount went back to the customer. */
+    public void refund(Instant when) {
+        requireOneOf(PaymentStatus.APPROVED, PaymentStatus.TO_REFUND, PaymentStatus.DISPUTED);
+        this.status = PaymentStatus.REFUNDED;
+        this.refundedAt = Objects.requireNonNull(when, "when");
+    }
+
+    public void dispute() {
+        requireOneOf(PaymentStatus.APPROVED, PaymentStatus.TO_REFUND);
+        this.status = PaymentStatus.DISPUTED;
+    }
+
+    /** The money came in, whatever happened to it later. */
+    public boolean wasCollected() {
+        return status != PaymentStatus.PENDING && status != PaymentStatus.EXPIRED;
+    }
+
+    private void assign(String provider, String externalId) {
         if (status != PaymentStatus.PENDING) {
             throw new BusinessRuleException("La reserva ya no espera un pago.");
         }
@@ -69,18 +150,8 @@ public class Payment extends TenantEntity {
         this.externalId = Objects.requireNonNull(externalId, "externalId");
     }
 
-    public void approve() {
-        requirePending();
-        this.status = PaymentStatus.APPROVED;
-    }
-
-    public void expire() {
-        requirePending();
-        this.status = PaymentStatus.EXPIRED;
-    }
-
-    private void requirePending() {
-        if (status != PaymentStatus.PENDING) {
+    private void requireOneOf(PaymentStatus... expected) {
+        if (!Set.of(expected).contains(status)) {
             throw new IllegalStateException("Payment " + getId() + " is " + status);
         }
     }
@@ -93,6 +164,7 @@ public class Payment extends TenantEntity {
     public Booking getBooking() { return booking; }
     public String getProvider() { return provider; }
     public String getExternalId() { return externalId; }
+    public String getCheckoutUrl() { return checkoutUrl; }
     public PaymentStatus getStatus() { return status; }
     public BigDecimal getAmount() { return amount; }
     public String getCurrency() { return currency; }

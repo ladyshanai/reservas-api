@@ -51,6 +51,10 @@ public class User extends TenantEntity {
         this.role = Objects.requireNonNull(role, "role");
     }
 
+    public void changePassword(String newPasswordHash) {
+        this.passwordHash = Objects.requireNonNull(newPasswordHash, "newPasswordHash");
+    }
+
     public String getName() { return name; }
     public String getPhone() { return phone; }
     public String getEmail() { return email; }

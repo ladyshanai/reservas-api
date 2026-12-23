@@ -1,11 +1,16 @@
 package com.reservas.api.transfers.service;
 
+import java.util.Optional;
+import java.util.UUID;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.core.booking.domain.Customer;
+import com.reservas.api.core.booking.repository.BookingRepository;
 import com.reservas.api.core.booking.service.BookingLookup;
 import com.reservas.api.core.booking.service.BookingService;
 import com.reservas.api.transfers.repository.ExclusiveTripRepository;
@@ -20,6 +25,7 @@ import com.reservas.api.transfers.repository.PassengerTransferRepository;
 public class CustomerBookingService {
 
     private final BookingLookup lookup;
+    private final BookingRepository bookings;
     private final PassengerTransferRepository transfers;
     private final ParcelRepository parcels;
     private final ExclusiveTripRepository trips;
@@ -27,11 +33,13 @@ public class CustomerBookingService {
     private final ParcelService parcelService;
     private final ExclusiveTripService tripService;
 
-    public CustomerBookingService(BookingLookup lookup, PassengerTransferRepository transfers,
-                                  ParcelRepository parcels, ExclusiveTripRepository trips,
+    public CustomerBookingService(BookingLookup lookup, BookingRepository bookings,
+                                  PassengerTransferRepository transfers, ParcelRepository parcels,
+                                  ExclusiveTripRepository trips,
                                   BookingService seatBookings, ParcelService parcelService,
                                   ExclusiveTripService tripService) {
         this.lookup = lookup;
+        this.bookings = bookings;
         this.transfers = transfers;
         this.parcels = parcels;
         this.trips = trips;
@@ -43,6 +51,14 @@ public class CustomerBookingService {
     @Transactional(readOnly = true)
     public CustomerBooking find(BookingAccess access) {
         return details(lookup.find(access.code(), access.phone(), access.clientIp()));
+    }
+
+    /** The booking that request already made, if any. The phone must match: an id alone proves nothing. */
+    @Transactional(readOnly = true)
+    public Optional<CustomerBooking> findMadeBy(UUID requestId, Customer customer) {
+        return bookings.findByRequestId(requestId)
+                .filter(booking -> booking.getCustomer().getPhone().equals(customer.getPhone()))
+                .map(this::details);
     }
 
     @Transactional

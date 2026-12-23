@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +15,7 @@ import com.reservas.api.common.exception.ConflictException;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.repository.OfferingRepository;
 import com.reservas.api.core.rate.domain.Rate;
+import com.reservas.api.core.rate.repository.PricedVariant;
 import com.reservas.api.core.rate.repository.RateRepository;
 
 /**
@@ -75,6 +77,16 @@ public class RateService {
                     offeringId, variant, today));
         }
         return result;
+    }
+
+    /** Active offerings with at least one option (e.g. a parcel size) that has no price today. */
+    @Transactional(readOnly = true)
+    public List<Offering> offeringsWithoutCurrentRate() {
+        Set<PricedVariant> priced = rates.findPricedVariantsOn(LocalDate.now(clock));
+        return offerings.findByActiveTrueOrderByName().stream()
+                .filter(offering -> variants.of(offering).stream()
+                        .anyMatch(variant -> !priced.contains(new PricedVariant(offering.getId(), variant))))
+                .toList();
     }
 
     /** Single price (STANDARD) in force for the offering on the given date. */

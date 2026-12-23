@@ -54,7 +54,8 @@ public class ParcelService {
         Slot slot = slots.findById(slotId).orElseThrow(() -> new NotFoundException("La salida no existe."));
         parcelSlots.requireAcceptsParcels(parcelOffering, slot);
         String code = intake.admit(newBooking.customer(), newBooking.clientIp());
-        Booking booking = bookings.save(Booking.requested(code, newBooking.customer(), parcelOffering, slot));
+        Booking booking = bookings.save(Booking.requested(code, newBooking.customer(), parcelOffering, slot)
+                .requestedAs(newBooking.requestId()));
         Parcel parcel = parcels.save(new Parcel(booking, details));
         events.publishEvent(BookingCreated.of(booking, newBooking.notifyBy()));
         return CustomerBooking.of(parcel);

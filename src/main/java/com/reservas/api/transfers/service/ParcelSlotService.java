@@ -98,7 +98,7 @@ public class ParcelSlotService {
     /** Fails with the precise reason if a new parcel cannot travel on this departure. */
     public void requireAcceptsParcels(Offering parcel, Slot slot) {
         requireParcelDeparture(parcel, slot);
-        slot.requireOpen(LocalDateTime.now(clock));
+        slot.requireTakesNewBookings(LocalDateTime.now(clock));
         boolean blocked = blockedPeriods
                 .findByStartDateLessThanEqualAndEndDateGreaterThanEqual(slot.getDate(), slot.getDate()).stream()
                 .anyMatch(period -> period.blocks(parcel.getId(), slot.getDate()));

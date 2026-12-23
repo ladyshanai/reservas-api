@@ -7,7 +7,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.CredentialsExpiredException;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.session.SessionRegistry;
+import org.springframework.security.core.session.SessionRegistryImpl;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -15,6 +18,7 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.session.HttpSessionEventPublisher;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -22,6 +26,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 import com.reservas.api.common.tenant.TenantContext;
+import com.reservas.api.common.web.IdempotencyKey;
+import com.reservas.api.common.web.PublicApi;
 
 /** API security: cookie session, CSRF for SPA, restricted CORS and role rules. */
 @Configuration(proxyBeanMethods = false)
@@ -31,6 +37,7 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http,
                                             SecurityContextRepository contextRepository,
                                             CookieCsrfTokenRepository csrfRepository,
+                                            SessionRegistry sessionRegistry,
                                             TenantContext tenantContext,
                                             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver)
             throws Exception {
@@ -43,10 +50,19 @@ public class SecurityConfig {
                 // Admin layer: only the company's staff has an account.
                 .requestMatchers("/api/**").hasRole("ADMIN")
                 .anyRequest().denyAll())
-            .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfRepository))
+            .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfRepository)
+                // Called by the payment provider, not by a browser: each notice carries a signature instead.
+                .ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults()
+                        .matcher(HttpMethod.POST, PublicApi.PAYMENT_NOTIFICATIONS)))
             .cors(cors -> { })
             .securityContext(ctx -> ctx.securityContextRepository(contextRepository))
-            .sessionManagement(session -> session.sessionFixation(fixation -> fixation.changeSessionId()))
+            .sessionManagement(session -> session
+                .sessionFixation(fixation -> fixation.changeSessionId())
+                // No limit of sessions; the registry only lets a password change close the other ones.
+                .sessionConcurrency(concurrency -> concurrency.maximumSessions(-1)
+                        .sessionRegistry(sessionRegistry)
+                        .expiredSessionStrategy(event -> resolver.resolveException(event.getRequest(),
+                                event.getResponse(), null, new CredentialsExpiredException("Session closed")))))
             .formLogin(form -> form.disable())
             .httpBasic(basic -> basic.disable())
             .logout(logout -> logout
@@ -68,6 +84,17 @@ public class SecurityConfig {
     }
 
     @Bean
+    SessionRegistry sessionRegistry() {
+        return new SessionRegistryImpl();
+    }
+
+    /** Tells the registry when a session ends or changes its id. */
+    @Bean
+    HttpSessionEventPublisher httpSessionEventPublisher() {
+        return new HttpSessionEventPublisher();
+    }
+
+    @Bean
     CookieCsrfTokenRepository csrfTokenRepository() {
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         repository.setCookiePath("/");
@@ -86,7 +113,7 @@ public class SecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(List.of(origin));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE"));
-        config.setAllowedHeaders(List.of("Content-Type", "X-XSRF-TOKEN"));
+        config.setAllowedHeaders(List.of("Content-Type", "X-XSRF-TOKEN", IdempotencyKey.HEADER));
         config.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", config);

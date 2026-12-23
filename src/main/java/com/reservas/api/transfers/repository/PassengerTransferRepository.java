@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.payment.domain.PaymentStatus;
 import com.reservas.api.transfers.domain.BookedDay;
 import com.reservas.api.transfers.domain.PassengerTransfer;
 
@@ -43,4 +44,27 @@ public interface PassengerTransferRepository extends JpaRepository<PassengerTran
             order by s.date""")
     List<BookedDay> countBookingsByDay(@Param("from") LocalDate from, @Param("to") LocalDate to,
                                        @Param("statuses") Collection<BookingStatus> statuses);
+
+    /** Every day with door-to-door bookings in that status (current company), the nearest first. */
+    @Query("""
+            select new com.reservas.api.transfers.domain.BookedDay(s.date, count(t))
+            from PassengerTransfer t
+            join t.booking b
+            join b.slot s
+            where b.status = :status
+            group by s.date
+            order by s.date""")
+    List<BookedDay> countBookingsByDay(@Param("status") BookingStatus status);
+
+    /** Every day with door-to-door bookings whose payment is in that status (current company), the nearest first. */
+    @Query("""
+            select new com.reservas.api.transfers.domain.BookedDay(s.date, count(t))
+            from Payment p
+            join p.booking b
+            join PassengerTransfer t on t.booking = b
+            join b.slot s
+            where p.status = :status
+            group by s.date
+            order by s.date""")
+    List<BookedDay> countPaymentsByDay(@Param("status") PaymentStatus status);
 }

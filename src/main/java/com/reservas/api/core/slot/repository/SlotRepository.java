@@ -22,18 +22,22 @@ public interface SlotRepository extends JpaRepository<Slot, Long> {
     @Query("select s from Slot s where s.id = :id")
     Optional<Slot> findByIdForUpdate(@Param("id") Long id);
 
+    @EntityGraph(attributePaths = "schedule")
     List<Slot> findByOfferingIdAndStatusAndDateBetweenOrderByDateAscDepartureTimeAsc(
             Long offeringId, SlotStatus status, LocalDate from, LocalDate to);
 
     List<Slot> findByDateBetween(LocalDate from, LocalDate to);
 
-    @EntityGraph(attributePaths = "offering")
+    @EntityGraph(attributePaths = {"offering", "schedule"})
     List<Slot> findByDateOrderByDepartureTimeAscIdAsc(LocalDate date);
 
     /** Slots of a weekly rule from a date on, locked: no booking can change them meanwhile. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from Slot s where s.schedule.id = :scheduleId and s.date >= :from order by s.date, s.id")
     List<Slot> findByScheduleFromForUpdate(@Param("scheduleId") Long scheduleId, @Param("from") LocalDate from);
+
+    /** The same slots without locking them, only to look. */
+    List<Slot> findByScheduleIdAndDateGreaterThanEqual(Long scheduleId, LocalDate from);
 
     /** Slots in a date range, locked. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

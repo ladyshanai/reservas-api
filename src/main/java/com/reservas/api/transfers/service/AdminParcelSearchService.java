@@ -12,7 +12,7 @@ import com.reservas.api.transfers.domain.Parcel;
 import com.reservas.api.transfers.domain.ParcelSearch;
 import com.reservas.api.transfers.repository.ParcelSearchRepository;
 
-/** Finds parcels by customer, phone or code, one page at a time, with how many each status has. */
+/** Finds parcels by customer, phone, code or travel date, one page at a time, with how many each status has. */
 @Service
 public class AdminParcelSearchService {
 
@@ -24,8 +24,7 @@ public class AdminParcelSearchService {
 
     /** A page past the end answers the last one: parcels leave a status while Carlos works on it. */
     @Transactional(readOnly = true)
-    public ParcelPage search(@Nullable String text, @Nullable BookingStatus status, int page, int size) {
-        ParcelSearch search = ParcelSearch.of(text);
+    public ParcelPage search(ParcelSearch search, @Nullable BookingStatus status, int page, int size) {
         Map<BookingStatus, Long> counts = parcels.countByStatus(search);
         long total = status == null
                 ? counts.values().stream().mapToLong(Long::longValue).sum()

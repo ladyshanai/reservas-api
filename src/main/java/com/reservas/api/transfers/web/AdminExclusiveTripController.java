@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.transfers.service.AdminExclusiveTripResponses;
 import com.reservas.api.transfers.service.AdminExclusiveTripService;
 import com.reservas.api.transfers.web.dto.AdminExclusiveTripResponse;
 import com.reservas.api.transfers.web.dto.UpdateStatusRequest;
@@ -23,24 +24,26 @@ import jakarta.validation.Valid;
 public class AdminExclusiveTripController {
 
     private final AdminExclusiveTripService tripService;
+    private final AdminExclusiveTripResponses responses;
 
-    public AdminExclusiveTripController(AdminExclusiveTripService tripService) {
+    public AdminExclusiveTripController(AdminExclusiveTripService tripService, AdminExclusiveTripResponses responses) {
         this.tripService = tripService;
+        this.responses = responses;
     }
 
     @GetMapping
     public List<AdminExclusiveTripResponse> list(@RequestParam(required = false) BookingStatus status) {
-        return tripService.list(status).stream().map(AdminExclusiveTripResponse::from).toList();
+        return responses.of(tripService.list(status));
     }
 
     @GetMapping("/{tripId}")
     public AdminExclusiveTripResponse get(@PathVariable Long tripId) {
-        return AdminExclusiveTripResponse.from(tripService.get(tripId));
+        return responses.of(tripService.get(tripId));
     }
 
     @PatchMapping("/{tripId}")
     public AdminExclusiveTripResponse changeStatus(@PathVariable Long tripId,
                                                    @Valid @RequestBody UpdateStatusRequest request) {
-        return AdminExclusiveTripResponse.from(tripService.changeStatus(tripId, request.status()));
+        return responses.of(tripService.changeStatus(tripId, request.status()));
     }
 }

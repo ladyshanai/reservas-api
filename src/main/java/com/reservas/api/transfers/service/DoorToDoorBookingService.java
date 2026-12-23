@@ -2,7 +2,9 @@ package com.reservas.api.transfers.service;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -11,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.booking.domain.Booking;
+import com.reservas.api.core.booking.domain.ContactChannel;
+import com.reservas.api.core.booking.domain.Customer;
 import com.reservas.api.core.booking.repository.BookingRepository;
 import com.reservas.api.core.booking.service.BookingCreated;
 import com.reservas.api.core.booking.service.BookingIntake;
@@ -18,6 +22,8 @@ import com.reservas.api.core.booking.service.PaymentDeadline;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.domain.PricingMode;
 import com.reservas.api.core.offering.repository.OfferingRepository;
+import com.reservas.api.core.offering.service.ScheduleRules;
+import com.reservas.api.core.offering.service.ScheduleRules.ScheduleKind;
 import com.reservas.api.core.rate.service.RateService;
 import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.repository.SlotRepository;
@@ -39,12 +45,13 @@ public class DoorToDoorBookingService {
     private final RateService rates;
     private final PaymentDeadline deadline;
     private final ApplicationEventPublisher events;
+    private final ScheduleRules scheduleRules;
     private final Clock clock;
 
     public DoorToDoorBookingService(SlotRepository slots, OfferingRepository offerings, BookingRepository bookings,
                                     PassengerTransferRepository transfers, BookingIntake intake, RateService rates,
                                     PaymentDeadline deadline, ApplicationEventPublisher events,
-                                    Clock clock) {
+                                    ScheduleRules scheduleRules, Clock clock) {
         this.slots = slots;
         this.offerings = offerings;
         this.bookings = bookings;
@@ -53,28 +60,57 @@ public class DoorToDoorBookingService {
         this.rates = rates;
         this.deadline = deadline;
         this.events = events;
+        this.scheduleRules = scheduleRules;
         this.clock = clock;
     }
 
+    /** A customer books on the web. */
     @Transactional
     public CustomerBooking book(NewBooking newBooking, DoorToDoorBooking request) {
-        Slot slot = slots.findByIdForUpdate(request.slotId())
-                .orElseThrow(() -> new NotFoundException("La salida no existe."));
+        Slot slot = lockSlot(request.slotId());
+        BigDecimal unitPrice = unitPriceOf(slot);
+        String code = intake.admit(newBooking.customer(), newBooking.clientIp());
+        return hold(slot, request, newBooking.customer(), newBooking.notifyBy(), newBooking.requestId(), code,
+                unitPrice, deadline.fromNow());
+    }
+
+    /**
+     * The company books for a customer who called, wrote or came in person. Same availability, price and
+     * payment as on the web; only the time to pay is longer.
+     */
+    @Transactional
+    public CustomerBooking bookManually(Customer customer, ContactChannel notifyBy, UUID requestId,
+                                        DoorToDoorBooking request) {
+        Slot slot = lockSlot(request.slotId());
+        BigDecimal unitPrice = unitPriceOf(slot);
+        String code = intake.admitManual(customer);
+        return hold(slot, request, customer, notifyBy, requestId, code, unitPrice,
+                deadline.forManualBooking(slot.departsAt()));
+    }
+
+    private Slot lockSlot(Long slotId) {
+        return slots.findByIdForUpdate(slotId).orElseThrow(() -> new NotFoundException("La salida no existe."));
+    }
+
+    private BigDecimal unitPriceOf(Slot slot) {
         Offering offering = offerings.getActiveById(slot.getOffering().getId());
-        if (offering.getPricingMode() != PricingMode.FIXED) {
+        if (offering.getPricingMode() != PricingMode.FIXED
+                || scheduleRules.kindOf(offering) != ScheduleKind.FIXED_DEPARTURE) {
             throw new BusinessRuleException("Este servicio no se reserva por salida con precio fijo.");
         }
-        BigDecimal unitPrice = rates.priceOn(offering.getId(), slot.getDate());
-        String code = intake.admit(newBooking.customer(), newBooking.clientIp());
+        return rates.priceOn(offering.getId(), slot.getDate());
+    }
 
+    /** Takes the seats while the customer pays; unpaid by then, they are given back. */
+    private CustomerBooking hold(Slot slot, DoorToDoorBooking request, Customer customer, ContactChannel notifyBy,
+                                 UUID requestId, String code, BigDecimal unitPrice, Instant paymentDueAt) {
         slot.bookSeats(request.seats(), LocalDateTime.now(clock));
-
-        // The seats stay taken while the customer pays; unpaid in time they are given back.
-        Booking booking = bookings.save(Booking.awaitingPayment(code, newBooking.customer(), offering, slot,
-                request.seats(), unitPrice.multiply(BigDecimal.valueOf(request.seats())), deadline.fromNow()));
+        Booking booking = bookings.save(Booking.awaitingPayment(code, customer, slot.getOffering(), slot,
+                request.seats(), unitPrice.multiply(BigDecimal.valueOf(request.seats())), paymentDueAt)
+                .requestedAs(requestId));
         PassengerTransfer transfer = transfers.save(new PassengerTransfer(booking, request.originAddress(),
                 request.destinationAddress(), request.flightCode()));
-        events.publishEvent(BookingCreated.of(booking, newBooking.notifyBy()));
+        events.publishEvent(BookingCreated.of(booking, notifyBy));
         return CustomerBooking.of(transfer);
     }
 

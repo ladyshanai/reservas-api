@@ -3,6 +3,9 @@
 app:
   storage:
     photos-dir: target/test-photos
+  notifications:
+    provider: simulated
   payments:
+    provider: simulated
     # Los tests vencen reservas a mano: el job programado queda apagado.
     expiry-cron: "-"

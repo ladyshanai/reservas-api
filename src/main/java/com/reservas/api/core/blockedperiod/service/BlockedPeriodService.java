@@ -21,6 +21,7 @@ import com.reservas.api.core.booking.web.dto.AffectedBookingResponse;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.repository.OfferingRepository;
 import com.reservas.api.core.slot.domain.Slot;
+import com.reservas.api.core.slot.domain.SlotStatus;
 import com.reservas.api.core.slot.repository.SlotRepository;
 import com.reservas.api.core.slot.service.SlotGenerationService;
 
@@ -67,7 +68,7 @@ public class BlockedPeriodService {
 
         // Lock the slots first, so no booking can enter them while we check.
         List<Slot> affectedSlots = slots.findByDateBetweenForUpdate(from, to).stream()
-                .filter(slot -> period.blocks(slot.getOffering().getId(), slot.getDate()))
+                .filter(slot -> covers(period, slot))
                 .toList();
         List<Booking> conflicts = activeBookings(period);
         if (!conflicts.isEmpty()) {
@@ -78,13 +79,17 @@ public class BlockedPeriodService {
         return blockedPeriods.save(period);
     }
 
-    /** Removes the block. The slots of those days are generated again right away. */
+    /**
+     * Removes the block and brings the slots of those days back: the empty ones, deleted when blocking, are
+     * generated again; the cancelled ones that had bookings are reopened, unless another block still covers them.
+     */
     @Transactional
     public void delete(Long periodId) {
         BlockedPeriod period = blockedPeriods.findById(periodId)
                 .orElseThrow(() -> new NotFoundException("El bloqueo no existe."));
         blockedPeriods.delete(period);
         blockedPeriods.flush();
+        reopenSlots(period);
         generation.generateForCurrentCompany();
     }
 
@@ -116,6 +121,20 @@ public class BlockedPeriodService {
                 slots.delete(slot);
             }
         }
+    }
+
+    private void reopenSlots(BlockedPeriod removed) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<BlockedPeriod> remaining = blockedPeriods.findByStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                removed.getEndDate(), removed.getStartDate());
+        slots.findByDateBetweenForUpdate(removed.getStartDate(), removed.getEndDate()).stream()
+                .filter(slot -> slot.getStatus() == SlotStatus.CANCELLED && !slot.hasDeparted(now))
+                .filter(slot -> covers(removed, slot) && remaining.stream().noneMatch(period -> covers(period, slot)))
+                .forEach(Slot::reopen);
+    }
+
+    private static boolean covers(BlockedPeriod period, Slot slot) {
+        return period.blocks(slot.getOffering().getId(), slot.getDate());
     }
 
     private static boolean affects(BlockedPeriod period, Booking booking) {

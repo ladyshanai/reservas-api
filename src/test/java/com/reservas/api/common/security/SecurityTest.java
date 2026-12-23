@@ -4,6 +4,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -158,7 +159,69 @@ class SecurityTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void changingThePasswordReplacesTheOldOneAndClosesTheOtherSessions() throws Exception {
+        String phone = newAdmin(CS);
+        MockHttpSession here = sessionOf(login(CS, phone, PASSWORD));
+        MockHttpSession otherDevice = sessionOf(login(CS, phone, PASSWORD));
+        MockHttpSession someoneElse = sessionOf(login(CS, newAdmin(CS), PASSWORD));
+
+        changePassword(here, PASSWORD, "another-password-2").andExpect(status().isNoContent());
+
+        me(here).andExpect(status().isOk());
+        me(someoneElse).andExpect(status().isOk());
+        me(otherDevice).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.title").value("No autenticado"));
+        login(CS, phone, PASSWORD).andExpect(status().isUnauthorized());
+        me(sessionOf(login(CS, phone, "another-password-2").andExpect(status().isCreated())))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void theNewPasswordMustBeValid() throws Exception {
+        String phone = newAdmin(CS);
+        MockHttpSession session = sessionOf(login(CS, phone, PASSWORD));
+
+        changePassword(session, PASSWORD, "corta").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.newPassword").value("Usá al menos 10 caracteres"));
+        changePassword(session, PASSWORD, "ñ".repeat(40)).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.errors.newPassword").value("La contraseña es muy larga"));
+        changePassword(session, PASSWORD, PASSWORD).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.errors.newPassword").exists());
+        login(CS, phone, PASSWORD).andExpect(status().isCreated());
+    }
+
+    @Test
+    void theCurrentPasswordIsRequiredAndCannotBeGuessed() throws Exception {
+        String phone = newAdmin(CS);
+        MockHttpSession session = sessionOf(login(CS, phone, PASSWORD));
+
+        for (int i = 0; i < 5; i++) {
+            changePassword(session, "wrong-password", "another-password-2")
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.errors.currentPassword").value("La contraseña actual no es correcta."));
+        }
+        changePassword(session, PASSWORD, "another-password-2").andExpect(status().isTooManyRequests());
+        me(session).andExpect(status().isOk());
+        login(CS, phone, PASSWORD).andExpect(status().isCreated());
+    }
+
+    @Test
+    void changingThePasswordNeedsASession() throws Exception {
+        mvc.perform(put("/api/v1/users/me/password").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{}")).andExpect(status().isUnauthorized());
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private ResultActions changePassword(MockHttpSession session, String current, String next) throws Exception {
+        return mvc.perform(put("/api/v1/users/me/password").session(session).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"currentPassword":"%s","newPassword":"%s"}""".formatted(current, next)));
+    }
+
+    private ResultActions me(MockHttpSession session) throws Exception {
+        return mvc.perform(get("/api/v1/users/me").session(session));
+    }
 
     private ResultActions login(String company, String phone, String password) throws Exception {
         return mvc.perform(post("/api/v1/sessions").with(csrf())

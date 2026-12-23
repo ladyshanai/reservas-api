@@ -33,7 +33,7 @@ public class PublicPaymentController {
     @ResponseStatus(HttpStatus.CREATED)
     public CheckoutResponse checkout(@PathVariable String code, @Valid @RequestBody StartCheckoutRequest request,
                                      HttpServletRequest http) {
-        return new CheckoutResponse(payments.checkout(code, request.phone(), ClientIp.of(http)));
+        return new CheckoutResponse(payments.checkout(code, request.phone(), request.email(), ClientIp.of(http)));
     }
 
     @PostMapping("/payment-confirmations")

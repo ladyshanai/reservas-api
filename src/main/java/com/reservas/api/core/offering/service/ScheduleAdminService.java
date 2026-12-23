@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -14,6 +15,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.exception.ConflictException;
 import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.booking.domain.Booking;
@@ -41,16 +43,19 @@ public class ScheduleAdminService {
     private final SlotRepository slots;
     private final BookingRepository bookings;
     private final SlotGenerationService generation;
+    private final ScheduleRules scheduleRules;
     private final Clock clock;
 
     public ScheduleAdminService(OfferingScheduleRepository schedules, OfferingRepository offerings,
                                 SlotRepository slots, BookingRepository bookings,
-                                SlotGenerationService generation, Clock clock) {
+                                SlotGenerationService generation, ScheduleRules scheduleRules,
+                                Clock clock) {
         this.schedules = schedules;
         this.offerings = offerings;
         this.slots = slots;
         this.bookings = bookings;
         this.generation = generation;
+        this.scheduleRules = scheduleRules;
         this.clock = clock;
     }
 
@@ -60,10 +65,22 @@ public class ScheduleAdminService {
         return schedules.findByOfferingIdOrderByDayOfWeekAscDepartureTimeAsc(offeringId);
     }
 
-    /** New rule. Its slots are created right away. */
+    /**
+     * Active bookings on the future slots of a rule, by date: the customers that moving or deactivating it would
+     * touch, to see them before doing it. Changes nothing.
+     */
+    @Transactional(readOnly = true)
+    public List<Booking> affectedBookings(Long scheduleId) {
+        OfferingSchedule rule = find(scheduleId);
+        return activeBookings(notDeparted(
+                slots.findByScheduleIdAndDateGreaterThanEqual(rule.getId(), LocalDate.now(clock))));
+    }
+
+    /** New rule, of the kind its offering uses. Its slots are created right away. */
     @Transactional
     public OfferingSchedule create(Long offeringId, DayOfWeek day, LocalTime time, String route, Integer capacity) {
         Offering offering = offerings.getActiveById(offeringId);
+        requireFits(offering, time);
         OfferingSchedule rule = new OfferingSchedule(offering, day, time, route, capacity);
         try {
             schedules.saveAndFlush(rule);
@@ -111,8 +128,8 @@ public class ScheduleAdminService {
     }
 
     /**
-     * Deactivating deletes the future empty slots; slots with bookings stay and their bookings are returned.
-     * Activating creates the slots again.
+     * Deactivating deletes the future slots that never had a booking. The others stay for the customers they
+     * already have, whose bookings are returned, but take no new ones. Activating puts all of them back on sale.
      */
     @Transactional
     public ScheduleChange setActive(Long scheduleId, boolean active) {
@@ -135,16 +152,35 @@ public class ScheduleAdminService {
         return new ScheduleChange(rule, activeBookings(kept));
     }
 
+    private void requireFits(Offering offering, LocalTime time) {
+        switch (scheduleRules.kindOf(offering)) {
+            case FIXED_DEPARTURE -> {
+                if (time == null) {
+                    throw new BusinessRuleException("Indicá la hora de salida.");
+                }
+            }
+            case AGREED_TIME -> {
+                if (time != null) {
+                    throw new BusinessRuleException("La hora se acuerda en cada viaje: este servicio no lleva hora de salida.");
+                }
+            }
+            case SHARED -> throw new BusinessRuleException(
+                    "Este servicio viaja en las salidas de otro: no lleva horarios propios.");
+        }
+    }
+
     private OfferingSchedule find(Long scheduleId) {
         return schedules.findById(scheduleId).orElseThrow(() -> new NotFoundException("El horario no existe."));
     }
 
     /** Slots of the rule that have not left yet, locked against concurrent bookings. */
     private List<Slot> futureSlots(OfferingSchedule rule) {
+        return notDeparted(slots.findByScheduleFromForUpdate(rule.getId(), LocalDate.now(clock)));
+    }
+
+    private List<Slot> notDeparted(List<Slot> slotList) {
         LocalDateTime now = LocalDateTime.now(clock);
-        return slots.findByScheduleFromForUpdate(rule.getId(), LocalDate.now(clock)).stream()
-                .filter(slot -> !slot.hasDeparted(now))
-                .toList();
+        return slotList.stream().filter(slot -> !slot.hasDeparted(now)).toList();
     }
 
     private List<Booking> activeBookings(List<Slot> slotList) {
@@ -152,7 +188,9 @@ public class ScheduleAdminService {
             return List.of();
         }
         return bookings.findBySlotIdInAndStatusInOrderById(slotList.stream().map(Slot::getId).toList(),
-                BookingStatus.active());
+                        BookingStatus.active()).stream()
+                .sorted(Comparator.comparing(Booking::getDate))
+                .toList();
     }
 
     /** Result of a change: the rule as it is now and the bookings whose customers should be told. */

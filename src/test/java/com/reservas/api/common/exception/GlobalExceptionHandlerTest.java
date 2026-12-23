@@ -1,5 +1,6 @@
 package com.reservas.api.common.exception;
 
+import static com.reservas.api.support.AuthHelper.as;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -7,7 +8,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.LocalDate;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -16,17 +21,20 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.reservas.api.TestcontainersConfiguration;
+import com.reservas.api.support.TestData;
 
 /** Every error comes back with the same format, a Spanish message and no internal details. */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, TestData.class})
 class GlobalExceptionHandlerTest {
 
     private final MockMvc mvc;
+    private final TestData data;
 
-    GlobalExceptionHandlerTest(MockMvc mvc) {
+    GlobalExceptionHandlerTest(MockMvc mvc, TestData data) {
         this.mvc = mvc;
+        this.data = data;
     }
 
     @Test
@@ -70,5 +78,23 @@ class GlobalExceptionHandlerTest {
         mvc.perform(get("/api/v1/public/companies/{slug}/offerings", "no-such-company"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.detail").value("La empresa indicada no existe o no está activa."));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"text\":\"a\\u0000\",\"page\":0,\"size\":5}",
+            "{\"from\":\"+999999999-01-01\",\"page\":0,\"size\":5}"})
+    void aValueTheDatabaseCannotStoreGives400(String body) throws Exception {
+        mvc.perform(post("/api/v1/admin/parcel-searches").with(as(data.admin(data.newCompany()))).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Hay datos inválidos en el pedido."));
+    }
+
+    @Test
+    void aDateBeyondTheCalendarGives400() throws Exception {
+        mvc.perform(get("/api/v1/public/companies/{slug}/parcel-calendar", data.slugOf(data.newCompany()))
+                        .param("from", LocalDate.MAX.toString()).param("to", LocalDate.MAX.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Hay datos inválidos en el pedido."));
     }
 }

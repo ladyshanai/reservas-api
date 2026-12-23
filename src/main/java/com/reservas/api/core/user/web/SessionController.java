@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.reservas.api.common.security.ActiveSessions;
 import com.reservas.api.common.security.AuthenticatedUser;
 import com.reservas.api.core.user.service.AuthenticationService;
 import com.reservas.api.core.user.web.dto.LoginRequest;
@@ -32,12 +33,14 @@ public class SessionController {
     private final AuthenticationService authentication;
     private final SecurityContextRepository contextRepository;
     private final CsrfTokenRepository csrfRepository;
+    private final ActiveSessions activeSessions;
 
     public SessionController(AuthenticationService authentication, SecurityContextRepository contextRepository,
-                             CsrfTokenRepository csrfRepository) {
+                             CsrfTokenRepository csrfRepository, ActiveSessions activeSessions) {
         this.authentication = authentication;
         this.contextRepository = contextRepository;
         this.csrfRepository = csrfRepository;
+        this.activeSessions = activeSessions;
     }
 
     @PostMapping
@@ -54,6 +57,7 @@ public class SessionController {
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(user, null, user.authorities()));
         SecurityContextHolder.setContext(context);
         contextRepository.saveContext(context, request, response);
+        activeSessions.opened(request.getSession().getId(), user);
 
         // The previous CSRF token is no longer valid; the frontend requests a new one.
         csrfRepository.saveToken(null, request, response);

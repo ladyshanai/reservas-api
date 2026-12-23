@@ -29,7 +29,7 @@ class BookingCodeMessagesTest {
         // 18:40 UTC is 15:40 in Argentina
         String text = messages.bookingCode(booking(Instant.parse("2026-12-21T18:40:00Z")), "CS viajes");
 
-        assertThat(text).contains("Pagala antes de las 15:40 para confirmarla.");
+        assertThat(text).contains("Pagala antes de las 15:40 del 21/12/2026 para confirmarla.");
     }
 
     private static BookingCreated booking(Instant paymentDueAt) {

@@ -46,7 +46,7 @@ public class SlotQueryService {
                 Slot::getDate, slot -> slot.freeSeats() > 0);
     }
 
-    /** Active departures that have not left yet, full or not. */
+    /** Departures on sale that have not left yet, full or not. */
     @Transactional(readOnly = true)
     public List<Slot> upcomingSlots(Long offeringId, LocalDate from, LocalDate to) {
         offerings.getActiveById(offeringId);
@@ -58,7 +58,7 @@ public class SlotQueryService {
         LocalDateTime now = LocalDateTime.now(clock);
         return slots.findByOfferingIdAndStatusAndDateBetweenOrderByDateAscDepartureTimeAsc(
                         offeringId, SlotStatus.ACTIVE, start, end).stream()
-                .filter(slot -> !slot.hasDeparted(now))
+                .filter(slot -> slot.takesNewBookings() && !slot.hasDeparted(now))
                 .toList();
     }
 }

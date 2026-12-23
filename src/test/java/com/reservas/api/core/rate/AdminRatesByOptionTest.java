@@ -86,6 +86,9 @@ class AdminRatesByOptionTest {
                 .andExpect(jsonPath("$.detail").value("Ese servicio no tiene precio para la opción elegida."));
         create(parcel, "{\"amount\":3000,\"validFrom\":\"%s\"}")
                 .andExpect(status().isUnprocessableContent());
+        create(parcel, "{\"variant\":\"SMALL\",\"amount\":0,\"validFrom\":\"%s\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.amount").value("El precio debe ser mayor a cero"));
         create(parcel, "{\"variant\":\"small; drop\",\"amount\":3000,\"validFrom\":\"%s\"}")
                 .andExpect(status().isBadRequest());
     }

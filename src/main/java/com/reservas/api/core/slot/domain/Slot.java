@@ -98,25 +98,52 @@ public class Slot extends TenantEntity {
         this.bookedSeats = 0;
     }
 
+    /** Back in service after its blocked days were freed. Its old bookings stay cancelled. */
+    public void reopen() {
+        this.status = SlotStatus.ACTIVE;
+    }
+
+    /** False once its weekly rule was deactivated: it only runs for the customers it already has. */
+    public boolean takesNewBookings() {
+        return status == SlotStatus.ACTIVE && isFromActiveRule();
+    }
+
+    /** True too for slots created by hand, which have no rule. */
+    public boolean isFromActiveRule() {
+        return schedule == null || schedule.isActive();
+    }
+
     public int freeSeats() {
         return capacity - bookedSeats;
     }
 
+    public LocalDateTime departsAt() {
+        return LocalDateTime.of(date, departureTime);
+    }
+
     public boolean hasDeparted(LocalDateTime now) {
-        return !LocalDateTime.of(date, departureTime).isAfter(now);
+        return !departsAt().isAfter(now);
     }
 
     /** Takes seats for a booking. Validates that the slot can still be booked. */
     public void bookSeats(int seats, LocalDateTime now) {
         requirePositive(seats);
-        requireOpen(now);
+        requireTakesNewBookings(now);
         if (seats > freeSeats()) {
             throw new BusinessRuleException("No hay lugares suficientes en esta salida.");
         }
         bookedSeats += seats;
     }
 
-    /** Fails if the slot is cancelled or already left: nothing can be booked on it. */
+    /** Fails if nothing new can be booked on it: closed, or its weekly rule was deactivated. */
+    public void requireTakesNewBookings(LocalDateTime now) {
+        requireOpen(now);
+        if (!takesNewBookings()) {
+            throw new BusinessRuleException("La salida ya no recibe reservas.");
+        }
+    }
+
+    /** Fails if the slot is cancelled or already left: not even its own bookings can go on. */
     public void requireOpen(LocalDateTime now) {
         if (status != SlotStatus.ACTIVE) {
             throw new BusinessRuleException("La salida está cancelada.");

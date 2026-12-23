@@ -13,7 +13,7 @@ import com.reservas.api.notification.port.MessageSender;
  * which holds the booking code). Used until a real WhatsApp / SMS provider is integrated.
  */
 @Component
-@ConditionalOnProperty(name = "app.notifications.provider", havingValue = "simulated", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.notifications.provider", havingValue = "simulated")
 public class SimulatedMessageSender implements MessageSender {
 
     private static final Logger log = LoggerFactory.getLogger(SimulatedMessageSender.class);

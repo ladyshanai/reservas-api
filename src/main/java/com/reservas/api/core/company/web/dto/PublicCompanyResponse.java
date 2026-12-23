@@ -10,14 +10,18 @@ import com.reservas.api.core.offering.domain.PricingMode;
 import com.reservas.api.core.offering.service.OfferingCatalogReader.CatalogOffering;
 import com.reservas.api.core.offering.service.OfferingCatalogReader.CatalogSchedule;
 
-/** Brand and catalog of a company, for visitors. No ids and no personal data. */
+/**
+ * Brand, catalog and published contact of a company, for visitors. No ids and no personal data.
+ * whatsapp and email: null when the company does not publish them.
+ */
 public record PublicCompanyResponse(String slug, String name, String logoUrl, String primaryColor,
-                                    String secondaryColor, List<PublicOffering> offerings) {
+                                    String secondaryColor, String whatsapp, String email,
+                                    List<PublicOffering> offerings) {
 
     public static PublicCompanyResponse from(PublicCompany publicCompany) {
         Company company = publicCompany.company();
         return new PublicCompanyResponse(company.getSlug(), company.getName(), company.getLogoUrl(),
-                company.getPrimaryColor(), company.getSecondaryColor(),
+                company.getPrimaryColor(), company.getSecondaryColor(), company.getWhatsapp(), company.getEmail(),
                 publicCompany.offerings().stream().map(PublicOffering::from).toList());
     }
 

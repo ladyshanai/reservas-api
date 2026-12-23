@@ -3,6 +3,7 @@ package com.reservas.api.transfers.service;
 import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.springframework.lang.Nullable;
@@ -10,12 +11,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.reservas.api.common.calendar.DateRange;
+import com.reservas.api.common.exception.BusinessRuleException;
+import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.booking.domain.BookingStatus;
+import com.reservas.api.core.booking.service.BookingService;
+import com.reservas.api.payment.service.PaymentSummaries;
+import com.reservas.api.payment.service.PaymentSummaries.PaymentSummary;
 import com.reservas.api.transfers.domain.BookedDay;
+import com.reservas.api.transfers.domain.PassengerTransfer;
 import com.reservas.api.transfers.repository.PassengerTransferRepository;
 import com.reservas.api.transfers.web.dto.AdminDoorToDoorBookingResponse;
 
-/** The "Puerta a puerta" view of the panel: the door-to-door bookings of one day, optionally of one status. */
+/** The "Puerta a puerta" view of the panel: the door-to-door bookings of one day, and cancelling one of them. */
 @Service
 public class AdminDoorToDoorBookingService {
 
@@ -24,15 +31,42 @@ public class AdminDoorToDoorBookingService {
             BookingStatus.CONFIRMED, BookingStatus.COMPLETED);
 
     private final PassengerTransferRepository transfers;
+    private final BookingService seatBookings;
+    private final PaymentSummaries payments;
 
-    public AdminDoorToDoorBookingService(PassengerTransferRepository transfers) {
+    public AdminDoorToDoorBookingService(PassengerTransferRepository transfers, BookingService seatBookings,
+                                         PaymentSummaries payments) {
         this.transfers = transfers;
+        this.seatBookings = seatBookings;
+        this.payments = payments;
     }
 
     @Transactional(readOnly = true)
     public List<AdminDoorToDoorBookingResponse> dayBookings(LocalDate date, @Nullable BookingStatus status) {
-        return transfers.findDayBookings(date, status).stream()
-                .map(AdminDoorToDoorBookingResponse::from)
+        return responses(transfers.findDayBookings(date, status));
+    }
+
+    /**
+     * The company can only cancel a booking here, paid or not, under the same rules as its customer.
+     * Cancelling a paid booking gives no money back: the company decides it apart (see PaymentService.refund).
+     */
+    @Transactional
+    public AdminDoorToDoorBookingResponse changeStatus(Long bookingId, BookingStatus newStatus) {
+        if (newStatus != BookingStatus.CANCELLED) {
+            throw new BusinessRuleException("Solo se puede cancelar la reserva.");
+        }
+        PassengerTransfer transfer = transfers.findByBookingId(bookingId)
+                .orElseThrow(() -> new NotFoundException("La reserva no existe."));
+        seatBookings.cancelSeats(transfer.getBooking());
+        return responses(List.of(transfer)).getFirst();
+    }
+
+    private List<AdminDoorToDoorBookingResponse> responses(List<PassengerTransfer> found) {
+        Map<Long, PaymentSummary> byBooking = payments.of(
+                found.stream().map(transfer -> transfer.getBooking().getId()).toList());
+        return found.stream()
+                .map(transfer -> AdminDoorToDoorBookingResponse.from(transfer,
+                        byBooking.get(transfer.getBooking().getId())))
                 .toList();
     }
 
