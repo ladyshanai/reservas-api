@@ -5,10 +5,13 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.domain.OfferingSchedule;
+import com.reservas.api.core.route.domain.Route;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -40,11 +43,16 @@ public class Slot extends TenantEntity {
     @Column(name = "departure_time", nullable = false)
     private LocalTime departureTime;
 
-    @Column(length = 80)
-    private String route;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "route_id")
+    private Route route;
 
-    @Column(nullable = false)
-    private int capacity;
+    /** Name its customers saw: once it left, renaming the route does not change it. */
+    @Column(name = "route", length = 80)
+    private String routeName;
+
+    /** Null when it has no seats: it only takes parcels. */
+    private Integer capacity;
 
     @Column(name = "booked_seats", nullable = false)
     private int bookedSeats;
@@ -61,14 +69,15 @@ public class Slot extends TenantEntity {
         // required by JPA
     }
 
-    public Slot(Offering offering, LocalDate date, LocalTime departureTime, String route, int capacity) {
-        if (capacity < 0) {
+    public Slot(Offering offering, LocalDate date, LocalTime departureTime, @Nullable Route route,
+                @Nullable Integer capacity) {
+        if (capacity != null && capacity < 0) {
             throw new BusinessRuleException("La capacidad no puede ser negativa.");
         }
         this.offering = Objects.requireNonNull(offering, "offering");
         this.date = Objects.requireNonNull(date, "date");
         this.departureTime = Objects.requireNonNull(departureTime, "departureTime");
-        this.route = route;
+        travelOn(route);
         this.capacity = capacity;
     }
 
@@ -80,16 +89,21 @@ public class Slot extends TenantEntity {
     }
 
     /** New seat limit. Never below the seats already sold (the database checks it too). */
-    public void changeCapacity(int newCapacity) {
-        if (newCapacity < bookedSeats) {
+    public void changeCapacity(@Nullable Integer newCapacity) {
+        if (newCapacity != null && newCapacity < bookedSeats) {
             throw new BusinessRuleException("La salida ya tiene más lugares vendidos que el cupo nuevo.");
         }
         this.capacity = newCapacity;
     }
 
-    public void reschedule(LocalTime newTime, String newRoute) {
+    public void reschedule(LocalTime newTime, @Nullable Route newRoute) {
         this.departureTime = Objects.requireNonNull(newTime, "newTime");
+        travelOn(newRoute);
+    }
+
+    private void travelOn(@Nullable Route newRoute) {
         this.route = newRoute;
+        this.routeName = newRoute == null ? null : newRoute.getName();
     }
 
     /** Cancelled by the company: nothing else can be booked on it. */
@@ -108,13 +122,23 @@ public class Slot extends TenantEntity {
         return status == SlotStatus.ACTIVE && isFromActiveRule();
     }
 
+    /** What customers can book now: on sale, and neither too close nor too far for the rules of its service. */
+    public boolean isBookable(LocalDateTime now) {
+        return takesNewBookings() && !hasDeparted(now) && offering.isBookableFor(departsAt(), now);
+    }
+
     /** True too for slots created by hand, which have no rule. */
     public boolean isFromActiveRule() {
         return schedule == null || schedule.isActive();
     }
 
+    /** False if it only takes parcels. */
+    public boolean hasSeats() {
+        return capacity != null;
+    }
+
     public int freeSeats() {
-        return capacity - bookedSeats;
+        return hasSeats() ? capacity - bookedSeats : 0;
     }
 
     public LocalDateTime departsAt() {
@@ -129,18 +153,20 @@ public class Slot extends TenantEntity {
     public void bookSeats(int seats, LocalDateTime now) {
         requirePositive(seats);
         requireTakesNewBookings(now);
+        offering.requireSeatsWithinLimit(seats);
         if (seats > freeSeats()) {
             throw new BusinessRuleException("No hay lugares suficientes en esta salida.");
         }
         bookedSeats += seats;
     }
 
-    /** Fails if nothing new can be booked on it: closed, or its weekly rule was deactivated. */
+    /** Fails if nothing new can be booked on it: closed, its weekly rule was deactivated, or too close or far. */
     public void requireTakesNewBookings(LocalDateTime now) {
         requireOpen(now);
         if (!takesNewBookings()) {
             throw new BusinessRuleException("La salida ya no recibe reservas.");
         }
+        offering.requireBookableFor(departsAt(), now);
     }
 
     /** Fails if the slot is cancelled or already left: not even its own bookings can go on. */
@@ -169,8 +195,9 @@ public class Slot extends TenantEntity {
     public OfferingSchedule getSchedule() { return schedule; }
     public LocalDate getDate() { return date; }
     public LocalTime getDepartureTime() { return departureTime; }
-    public String getRoute() { return route; }
-    public int getCapacity() { return capacity; }
+    public @Nullable Long getRouteId() { return route == null ? null : route.getId(); }
+    public @Nullable String getRouteName() { return routeName; }
+    public @Nullable Integer getCapacity() { return capacity; }
     public int getBookedSeats() { return bookedSeats; }
     public SlotStatus getStatus() { return status; }
 }

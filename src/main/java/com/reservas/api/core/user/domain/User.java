@@ -36,6 +36,10 @@ public class User extends TenantEntity {
     @Column(nullable = false)
     private boolean active = true;
 
+    /** False while an invited person has not chosen it: they cannot log in yet. */
+    @Column(name = "password_set", nullable = false)
+    private boolean passwordSet = true;
+
     @Column(name = "created_at", nullable = false, updatable = false, insertable = false)
     private Instant createdAt;
 
@@ -51,8 +55,29 @@ public class User extends TenantEntity {
         this.role = Objects.requireNonNull(role, "role");
     }
 
+    /** Someone who still has to choose their password. unusableHash: of a random one that nobody knows. */
+    public static User invited(String name, String phone, Role role, String unusableHash) {
+        User user = new User(name, phone, null, unusableHash, role);
+        user.passwordSet = false;
+        return user;
+    }
+
     public void changePassword(String newPasswordHash) {
         this.passwordHash = Objects.requireNonNull(newPasswordHash, "newPasswordHash");
+        this.passwordSet = true;
+    }
+
+    public void changeRole(Role newRole) {
+        this.role = Objects.requireNonNull(newRole, "newRole");
+    }
+
+    /** Accounts are never deleted: they tell who recorded each payment. */
+    public void setActive(boolean active) {
+        this.active = active;
+    }
+
+    public boolean canLogIn() {
+        return active && passwordSet;
     }
 
     public String getName() { return name; }
@@ -60,6 +85,7 @@ public class User extends TenantEntity {
     public String getEmail() { return email; }
     public String getPasswordHash() { return passwordHash; }
     public Role getRole() { return role; }
+    public boolean isPasswordSet() { return passwordSet; }
     public boolean isActive() { return active; }
     public Instant getCreatedAt() { return createdAt; }
 }

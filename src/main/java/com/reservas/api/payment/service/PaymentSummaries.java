@@ -1,7 +1,9 @@
 package com.reservas.api.payment.service;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -25,6 +27,11 @@ public class PaymentSummaries {
         this.gateway = gateway;
     }
 
+    /** How online payments are recorded, apart from the ones the company collected itself. */
+    public String onlineProvider() {
+        return gateway.provider();
+    }
+
     /** By booking id. Bookings without a payment are left out. */
     @Transactional(readOnly = true)
     public Map<Long, PaymentSummary> of(Collection<Long> bookingIds) {
@@ -35,8 +42,14 @@ public class PaymentSummaries {
                 .collect(Collectors.toMap(payment -> payment.getBooking().getId(), summary()));
     }
 
+    /** Empty if the booking has no payment. */
+    @Transactional(readOnly = true)
+    public Optional<PaymentStatus> statusOf(Long bookingId) {
+        return payments.findByBookingIdIn(List.of(bookingId)).stream().map(Payment::getStatus).findFirst();
+    }
+
     private Function<Payment, PaymentSummary> summary() {
-        String provider = gateway.provider();
+        String provider = onlineProvider();
         return payment -> {
             boolean online = payment.getProvider().equals(provider);
             return new PaymentSummary(payment.getStatus(), online, online && payment.isRefundable());

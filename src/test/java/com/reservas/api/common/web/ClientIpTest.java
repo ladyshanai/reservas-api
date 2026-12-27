@@ -56,7 +56,7 @@ class ClientIpTest {
 
         @GetMapping(PATH)
         String ip(HttpServletRequest request) {
-            return ClientIp.of(request);
+            return ClientIp.networkOf(request);
         }
     }
 }

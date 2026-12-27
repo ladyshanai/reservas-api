@@ -15,7 +15,8 @@ record MercadoPagoOrder(String id, String status,
                         @JsonProperty("external_reference") String externalReference,
                         @JsonProperty("total_amount") BigDecimal totalAmount,
                         String currency,
-                        @JsonProperty("checkout_url") String checkoutUrl) {
+                        @JsonProperty("checkout_url") String checkoutUrl,
+                        @JsonProperty("user_id") String userId) {
 
     /** Body that creates a Checkout Pro order. Amounts travel as text, as the API asks. */
     @JsonInclude(JsonInclude.Include.NON_NULL)

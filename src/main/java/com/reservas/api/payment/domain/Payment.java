@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.Set;
 
+import org.springframework.lang.Nullable;
+
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
 import com.reservas.api.core.booking.domain.Booking;
@@ -50,6 +52,14 @@ public class Payment extends TenantEntity {
     @Column(name = "checkout_url", length = 500)
     private String checkoutUrl;
 
+    /** The account of the company at the provider that collects it. Null if it is not online, or it has none. */
+    @Column(name = "account_id", length = 40)
+    private String accountId;
+
+    /** Nobody could tell how it ended when its booking was closed: it has to be asked again. */
+    @Column(name = "outcome_unknown", nullable = false)
+    private boolean outcomeUnknown;
+
     @Column(name = "refunded_at")
     private Instant refundedAt;
 
@@ -80,8 +90,9 @@ public class Payment extends TenantEntity {
     }
 
     /** A new checkout at the provider (first attempt or a retry). */
-    public void startCheckout(String provider, String externalId, String checkoutUrl) {
+    public void startCheckout(String provider, String externalId, String checkoutUrl, @Nullable String accountId) {
         assign(provider, externalId);
+        this.accountId = accountId;
         this.checkoutUrl = Objects.requireNonNull(checkoutUrl, "checkoutUrl");
     }
 
@@ -92,6 +103,7 @@ public class Payment extends TenantEntity {
     public void collect(ManualPaymentMethod method, Long recordedByUserId) {
         assign(method.name(), "user-" + Objects.requireNonNull(recordedByUserId, "recordedByUserId"));
         this.checkoutUrl = null;
+        this.accountId = null;
         approve();
     }
 
@@ -137,6 +149,11 @@ public class Payment extends TenantEntity {
         this.status = PaymentStatus.DISPUTED;
     }
 
+    /** @param unknown false once the provider told how it ended */
+    public void markOutcome(boolean unknown) {
+        this.outcomeUnknown = unknown;
+    }
+
     /** The money came in, whatever happened to it later. */
     public boolean wasCollected() {
         return status != PaymentStatus.PENDING && status != PaymentStatus.EXPIRED;
@@ -165,6 +182,8 @@ public class Payment extends TenantEntity {
     public String getProvider() { return provider; }
     public String getExternalId() { return externalId; }
     public String getCheckoutUrl() { return checkoutUrl; }
+    public String getAccountId() { return accountId; }
+    public boolean isOutcomeUnknown() { return outcomeUnknown; }
     public PaymentStatus getStatus() { return status; }
     public BigDecimal getAmount() { return amount; }
     public String getCurrency() { return currency; }

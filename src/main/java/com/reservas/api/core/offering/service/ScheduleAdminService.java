@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,8 +24,9 @@ import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.core.booking.repository.BookingRepository;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.domain.OfferingSchedule;
-import com.reservas.api.core.offering.repository.OfferingRepository;
 import com.reservas.api.core.offering.repository.OfferingScheduleRepository;
+import com.reservas.api.core.route.domain.Route;
+import com.reservas.api.core.route.service.RouteService;
 import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.domain.SlotStatus;
 import com.reservas.api.core.slot.repository.SlotRepository;
@@ -39,29 +41,31 @@ import com.reservas.api.core.slot.web.dto.AdminSlotResponse;
 public class ScheduleAdminService {
 
     private final OfferingScheduleRepository schedules;
-    private final OfferingRepository offerings;
+    private final OfferingAccess offerings;
     private final SlotRepository slots;
     private final BookingRepository bookings;
     private final SlotGenerationService generation;
     private final ScheduleRules scheduleRules;
+    private final RouteService routes;
     private final Clock clock;
 
-    public ScheduleAdminService(OfferingScheduleRepository schedules, OfferingRepository offerings,
+    public ScheduleAdminService(OfferingScheduleRepository schedules, OfferingAccess offerings,
                                 SlotRepository slots, BookingRepository bookings,
                                 SlotGenerationService generation, ScheduleRules scheduleRules,
-                                Clock clock) {
+                                RouteService routes, Clock clock) {
         this.schedules = schedules;
         this.offerings = offerings;
         this.slots = slots;
         this.bookings = bookings;
         this.generation = generation;
         this.scheduleRules = scheduleRules;
+        this.routes = routes;
         this.clock = clock;
     }
 
     @Transactional(readOnly = true)
     public List<OfferingSchedule> list(Long offeringId) {
-        offerings.getActiveById(offeringId);
+        offerings.operational(offeringId);
         return schedules.findByOfferingIdOrderByDayOfWeekAscDepartureTimeAsc(offeringId);
     }
 
@@ -78,10 +82,11 @@ public class ScheduleAdminService {
 
     /** New rule, of the kind its offering uses. Its slots are created right away. */
     @Transactional
-    public OfferingSchedule create(Long offeringId, DayOfWeek day, LocalTime time, String route, Integer capacity) {
-        Offering offering = offerings.getActiveById(offeringId);
-        requireFits(offering, time);
-        OfferingSchedule rule = new OfferingSchedule(offering, day, time, route, capacity);
+    public OfferingSchedule create(Long offeringId, DayOfWeek day, LocalTime time, @Nullable Long routeId,
+                                   Integer capacity) {
+        Offering offering = offerings.operational(offeringId);
+        requireFits(offering, time, routeId, capacity);
+        OfferingSchedule rule = new OfferingSchedule(offering, day, time, routes.holdActive(routeId), capacity);
         try {
             schedules.saveAndFlush(rule);
         } catch (DataIntegrityViolationException e) {
@@ -97,8 +102,10 @@ public class ScheduleAdminService {
      * If the time or route changes, the customers already booked are returned so Carlos can tell them.
      */
     @Transactional
-    public ScheduleChange update(Long scheduleId, LocalTime time, String route, Integer capacity) {
+    public ScheduleChange update(Long scheduleId, LocalTime time, @Nullable Long routeId, Integer capacity) {
         OfferingSchedule rule = find(scheduleId);
+        requireFits(rule.getOffering(), time, routeId, capacity);
+        Route route = Objects.equals(routeId, rule.getRouteId()) ? rule.getRoute() : routes.holdActive(routeId);
         List<Slot> future = futureSlots(rule);
         List<Slot> oversold = future.stream()
                 .filter(slot -> slot.getStatus() == SlotStatus.ACTIVE && capacity != null
@@ -109,13 +116,13 @@ public class ScheduleAdminService {
                     Map.of("slots", oversold.stream().map(AdminSlotResponse::from).toList()));
         }
         LocalTime oldTime = rule.getDepartureTime();
-        String oldRoute = rule.getRoute();
+        Long oldRoute = rule.getRouteId();
         rule.update(time, route, capacity);
-        boolean moved = !Objects.equals(oldTime, rule.getDepartureTime()) || !Objects.equals(oldRoute, rule.getRoute());
+        boolean moved = !Objects.equals(oldTime, rule.getDepartureTime()) || !Objects.equals(oldRoute, rule.getRouteId());
         for (Slot slot : future) {
             slot.changeCapacity(rule.getCapacity());
             if (moved) {
-                slot.reschedule(rule.getDepartureTime(), rule.getRoute());
+                slot.reschedule(rule.getDepartureTime(), route);
             }
         }
         try {
@@ -135,11 +142,22 @@ public class ScheduleAdminService {
     public ScheduleChange setActive(Long scheduleId, boolean active) {
         OfferingSchedule rule = find(scheduleId);
         if (active) {
+            requireFits(rule.getOffering(), rule.getDepartureTime(), rule.getRouteId(), rule.getCapacity());
+            routes.holdActive(rule.getRouteId());
             rule.activate();
             schedules.flush();
             generation.generateForCurrentCompany();
             return new ScheduleChange(rule, List.of());
         }
+        return deactivate(rule);
+    }
+
+    /** Every rule of a service that starts travelling on the departures of another. */
+    void deactivateAll(Offering offering) {
+        schedules.findByOfferingIdAndActiveTrue(offering.getId()).forEach(this::deactivate);
+    }
+
+    private ScheduleChange deactivate(OfferingSchedule rule) {
         rule.deactivate();
         List<Slot> kept = new ArrayList<>();
         for (Slot slot : futureSlots(rule)) {
@@ -152,16 +170,26 @@ public class ScheduleAdminService {
         return new ScheduleChange(rule, activeBookings(kept));
     }
 
-    private void requireFits(Offering offering, LocalTime time) {
+    private void requireFits(Offering offering, LocalTime time, @Nullable Long routeId, Integer capacity) {
         switch (scheduleRules.kindOf(offering)) {
             case FIXED_DEPARTURE -> {
-                if (time == null) {
-                    throw new BusinessRuleException("Indicá la hora de salida.");
+                requireTime(time);
+                if (capacity == null) {
+                    throw new BusinessRuleException("Un horario con hora fija necesita un cupo.");
+                }
+            }
+            case CARGO_DEPARTURE -> {
+                requireTime(time);
+                if (capacity != null) {
+                    throw new BusinessRuleException("Las salidas de este servicio no llevan pasajeros: no tienen cupo.");
                 }
             }
             case AGREED_TIME -> {
                 if (time != null) {
                     throw new BusinessRuleException("La hora se acuerda en cada viaje: este servicio no lleva hora de salida.");
+                }
+                if (routeId != null) {
+                    throw new BusinessRuleException("El recorrido se elige en cada viaje: este horario no lleva uno.");
                 }
             }
             case SHARED -> throw new BusinessRuleException(
@@ -169,8 +197,17 @@ public class ScheduleAdminService {
         }
     }
 
+    private static void requireTime(LocalTime time) {
+        if (time == null) {
+            throw new BusinessRuleException("Indicá la hora de salida.");
+        }
+    }
+
     private OfferingSchedule find(Long scheduleId) {
-        return schedules.findById(scheduleId).orElseThrow(() -> new NotFoundException("El horario no existe."));
+        OfferingSchedule rule = schedules.findById(scheduleId)
+                .orElseThrow(() -> new NotFoundException("El horario no existe."));
+        offerings.operational(rule.getOffering().getId());
+        return rule;
     }
 
     /** Slots of the rule that have not left yet, locked against concurrent bookings. */

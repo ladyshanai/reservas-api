@@ -91,8 +91,8 @@ class AdminPanelTest {
         mvc.perform(get("/api/v1/admin/agenda").param("date", day.toString()).with(as(admin)))
                 .andExpect(jsonPath("$.slots[0].slot.id").value(slotId));
         send(post("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()), admin,
-                "{\"dayOfWeek\":%d,\"departureTime\":\"03:00\",\"route\":\"Rojas a Capital\",\"capacity\":4}"
-                        .formatted(weekday))
+                "{\"dayOfWeek\":%d,\"departureTime\":\"03:00\",\"routeId\":%d,\"capacity\":4}"
+                        .formatted(weekday, route()))
                 .andExpect(status().isConflict());
     }
 
@@ -177,7 +177,7 @@ class AdminPanelTest {
 
         updateRule(ruleId, "10:00", 4)
                 .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.detail").value("Este servicio se coordina por viaje: no lleva hora fija."));
+                .andExpect(jsonPath("$.detail").value("La hora se acuerda en cada viaje: este servicio no lleva hora de salida."));
     }
 
     @Test
@@ -228,10 +228,10 @@ class AdminPanelTest {
         tryToBook(slotId, 1)
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail").value("La salida ya no recibe reservas."));
-        client.lookUp(code, owner).andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"));
+        client.open(code).andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"));
 
         // Without customers left it also leaves the agenda, and activating the rule sells it again.
-        client.changeStatus(code, owner, "CANCELLED").andExpect(status().isOk());
+        client.changeStatus(code, "CANCELLED").andExpect(status().isOk());
         agendaSlots(day).andExpect(jsonPath("$.slots.length()").value(0));
         setRuleActive(ruleId, true).andExpect(status().isOk());
         publicSlots(day).andExpect(jsonPath("$[0].id").value(slotId));
@@ -257,7 +257,7 @@ class AdminPanelTest {
         publicSlots(day)
                 .andExpect(jsonPath("$[0].id").value(slotId))
                 .andExpect(jsonPath("$[0].freeSeats").value(4));
-        client.lookUp(code, phone).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
+        client.open(code).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
     }
 
     @Test
@@ -350,8 +350,8 @@ class AdminPanelTest {
                 .andExpect(jsonPath("$.slot.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.affectedBookings.length()").value(2));
 
-        client.lookUp(bookingCode, phone).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
-        client.lookUp(parcelCode, phone).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
+        client.open(bookingCode).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
+        client.open(parcelCode).andExpect(jsonPath("$.booking.status").value("CANCELLED"));
         client.read("/offerings/{id}/slots", doorToDoor.getId())
                 .andExpect(jsonPath("$[?(@.id == %d)]".formatted(slotId)).isEmpty());
         send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
@@ -362,9 +362,9 @@ class AdminPanelTest {
     void aSlotWithAParcelOnItsWayCannotBeCancelled() throws Exception {
         Long slotId = data.slot(companyId, doorToDoor, day, 4).getId();
         ResultActions parcel = requestParcel(slotId);
-        Long parcelId = longAt(parcel, "$.parcel.id");
+        Long parcelId = data.parcelId(companyId, codeOf(parcel));
         send(put("/api/v1/admin/parcels/{id}/quote", parcelId), admin, "{\"price\":5000}");
-        client.changeStatus(codeOf(parcel), phone, "CONFIRMED").andExpect(status().isOk());
+        client.changeStatus(codeOf(parcel), "CONFIRMED").andExpect(status().isOk());
         send(patch("/api/v1/admin/parcels/{id}", parcelId), admin, "{\"status\":\"PICKED_UP\"}");
 
         send(patch("/api/v1/admin/slots/{id}", slotId), admin, "{\"status\":\"CANCELLED\"}")
@@ -381,7 +381,7 @@ class AdminPanelTest {
         Long slotId = data.slot(companyId, doorToDoor, tuesday, 4).getId();
         book(slotId, 2);
         requestParcel(slotId);
-        Long tripId = longAt(requestTrip(tuesday), "$.exclusiveTrip.id");
+        Long tripId = data.exclusiveTripId(companyId, codeOf(requestTrip(tuesday)));
 
         mvc.perform(get("/api/v1/admin/agenda").param("date", tuesday.toString()).with(as(admin)))
                 .andExpect(status().isOk())
@@ -404,7 +404,7 @@ class AdminPanelTest {
         LocalDate tuesday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
         data.exclusiveOffering(companyId);
         ResultActions trip = requestTrip(tuesday);
-        Long tripId = longAt(trip, "$.exclusiveTrip.id");
+        Long tripId = data.exclusiveTripId(companyId, codeOf(trip));
 
         send(patch("/api/v1/admin/exclusive-trips/{id}", tripId), admin, "{\"status\":\"CANCELLED\"}")
                 .andExpect(jsonPath("$.trip.status").value("CANCELLED"));
@@ -433,9 +433,13 @@ class AdminPanelTest {
 
     private Long createRule(int dayOfWeek, String time, int capacity) throws Exception {
         return idOf(send(post("/api/v1/admin/offerings/{id}/schedules", doorToDoor.getId()), admin,
-                "{\"dayOfWeek\":%d,\"departureTime\":\"%s\",\"route\":\"Rojas a Capital\",\"capacity\":%d}"
-                        .formatted(dayOfWeek, time, capacity))
+                "{\"dayOfWeek\":%d,\"departureTime\":\"%s\",\"routeId\":%d,\"capacity\":%d}"
+                        .formatted(dayOfWeek, time, route(), capacity))
                 .andExpect(status().isCreated()));
+    }
+
+    private Long route() {
+        return data.route(companyId, "Rojas a Capital");
     }
 
     /** Without time when it is null. */
@@ -447,7 +451,7 @@ class AdminPanelTest {
 
     private ResultActions updateRule(Long ruleId, String time, int capacity) throws Exception {
         return send(put("/api/v1/admin/schedules/{id}", ruleId), admin,
-                "{\"departureTime\":\"%s\",\"route\":\"Rojas a Capital\",\"capacity\":%d}".formatted(time, capacity));
+                "{\"departureTime\":\"%s\",\"routeId\":%d,\"capacity\":%d}".formatted(time, route(), capacity));
     }
 
     private ResultActions scheduleBookings(Long ruleId, AuthenticatedUser user) throws Exception {
@@ -493,7 +497,7 @@ class AdminPanelTest {
 
     private ResultActions requestTrip(LocalDate date) throws Exception {
         return client.send("/exclusive-trips", """
-                {"date":"%s","requestedTime":"14:00","direction":"RETURN","passengers":1,
+                {"date":"%s","requestedTime":"14:00","passengers":1,
                  "originAddress":"Ezeiza","destinationAddress":"Rojas",%s}""".formatted(date, customer(phone)))
                 .andExpect(status().isCreated());
     }

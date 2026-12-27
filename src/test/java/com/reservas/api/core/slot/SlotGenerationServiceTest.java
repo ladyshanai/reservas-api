@@ -8,7 +8,6 @@ import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -28,20 +27,17 @@ class SlotGenerationServiceTest {
     private final TenantContext tenantContext;
     private final SlotGenerationService generation;
     private final JdbcTemplate jdbc;
-    private final int daysAhead;
     private final Clock clock;
 
     SlotGenerationServiceTest(TestData data,
                               TenantContext tenantContext,
                               SlotGenerationService generation,
                               JdbcTemplate jdbc,
-                              @Value("${app.slots.days-ahead}") int daysAhead,
                               Clock clock) {
         this.data = data;
         this.tenantContext = tenantContext;
         this.generation = generation;
         this.jdbc = jdbc;
-        this.daysAhead = daysAhead;
         this.clock = clock;
     }
 
@@ -50,8 +46,8 @@ class SlotGenerationServiceTest {
         Long companyId = data.newCompany();
         Offering offering = data.fixedPriceOffering(companyId);
         // Rules and blocked days are configuration data: inserted as the admin panel will do.
-        jdbc.update("INSERT INTO offering_schedule (company_id, offering_id, day_of_week, departure_time, route, capacity)"
-                + " VALUES (?, ?, 1, '03:00', 'Rojas a Capital', 4)", companyId, offering.getId());
+        jdbc.update("INSERT INTO offering_schedule (company_id, offering_id, day_of_week, departure_time, route_id, capacity)"
+                + " VALUES (?, ?, 1, '03:00', ?, 4)", companyId, offering.getId(), data.route(companyId, "Rojas a Capital"));
         LocalDate today = LocalDate.now(clock);
         LocalDate nextMonday = today.with(TemporalAdjusters.next(DayOfWeek.MONDAY));
         jdbc.update("INSERT INTO blocked_period (company_id, start_date, end_date, reason) VALUES (?, ?, ?, 'Feriado')",
@@ -60,8 +56,19 @@ class SlotGenerationServiceTest {
         int created = tenantContext.runAs(companyId, generation::generateForCurrentCompany);
         int createdAgain = tenantContext.runAs(companyId, generation::generateForCurrentCompany);
 
-        assertThat(created).isEqualTo(mondaysBetween(today, today.plusDays(daysAhead)) - 1);
+        assertThat(created).isEqualTo(mondaysBetween(today, today.plusDays(offering.bookingRules().windowDays())) - 1);
         assertThat(createdAgain).isZero();
+    }
+
+    @Test
+    void aDisabledOfferingGetsNoNewSlots() {
+        Long companyId = data.newCompany();
+        Offering offering = data.fixedPriceOffering(companyId);
+        jdbc.update("INSERT INTO offering_schedule (company_id, offering_id, day_of_week, departure_time, route_id, capacity)"
+                + " VALUES (?, ?, 1, '03:00', ?, 4)", companyId, offering.getId(), data.route(companyId, "Rojas a Capital"));
+        jdbc.update("UPDATE offering SET status = 'DISABLED' WHERE id = ?", offering.getId());
+
+        assertThat(tenantContext.<Integer>runAs(companyId, generation::generateForCurrentCompany)).isZero();
     }
 
     private static int mondaysBetween(LocalDate from, LocalDate to) {

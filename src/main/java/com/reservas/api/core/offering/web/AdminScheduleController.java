@@ -41,7 +41,7 @@ public class AdminScheduleController {
     @ResponseStatus(HttpStatus.CREATED)
     public ScheduleResponse create(@PathVariable Long offeringId, @Valid @RequestBody CreateScheduleRequest request) {
         return ScheduleResponse.from(scheduleService.create(offeringId, request.day(), request.departureTime(),
-                request.route(), request.capacity()));
+                request.routeId(), request.capacity()));
     }
 
     /** Customers that moving or deactivating the rule would touch. Changes nothing. */
@@ -54,7 +54,7 @@ public class AdminScheduleController {
     public ScheduleChangeResponse update(@PathVariable Long scheduleId,
                                          @Valid @RequestBody UpdateScheduleRequest request) {
         return ScheduleChangeResponse.from(scheduleService.update(scheduleId, request.departureTime(),
-                request.route(), request.capacity()));
+                request.routeId(), request.capacity()));
     }
 
     @PatchMapping("/api/v1/admin/schedules/{scheduleId}")

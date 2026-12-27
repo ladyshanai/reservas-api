@@ -25,9 +25,9 @@ import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.repository.SlotRepository;
 import com.reservas.api.support.PublicClient;
 import com.reservas.api.support.TestData;
-import com.reservas.api.transfers.service.DoorToDoorBookingService;
-import com.reservas.api.transfers.service.DoorToDoorBookingService.DoorToDoorBooking;
-import com.reservas.api.transfers.service.NewBooking;
+import com.reservas.api.transfers.doortodoor.service.DoorToDoorBookingService;
+import com.reservas.api.transfers.doortodoor.service.DoorToDoorBookingService.DoorToDoorBooking;
+import com.reservas.api.transfers.shared.service.NewBooking;
 
 /** Six customers try to book a 4-seat slot at the same time: exactly four must succeed. */
 @SpringBootTest
@@ -75,7 +75,7 @@ class ConcurrentBookingTest {
                 start.await();
                 try {
                     tenantContext.runAs(companyId, () -> bookingService.book(customer,
-                            new DoorToDoorBooking(slot.getId(), 1, "Origen 123", "Destino 456", null)));
+                            new DoorToDoorBooking(slot.getId(), 1, "Origen 123", "Destino 456", null), null));
                     return true;
                 } catch (BusinessRuleException e) {
                     return false;

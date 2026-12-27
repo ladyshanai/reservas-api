@@ -59,20 +59,4 @@ class ArgentinePhoneFormatTest {
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("con código de área, sin 0 ni 15");
     }
-
-    @Test
-    void sameComparesNumbersWhateverTheFormat() {
-        assertThat(phones.same("2475408616", "+54 9 2475 15 40-8616")).isTrue();
-        assertThat(phones.same("2475408616", "2475408617")).isFalse();
-        assertThat(phones.same("2475408616", "")).isFalse();
-        assertThat(phones.same("2475408616", null)).isFalse();
-    }
-
-    @Test
-    void sameStillFindsNumbersSavedBeforeTheFormat() {
-        // Saved as digits only, without area code: compared digit by digit.
-        assertThat(phones.same("44086160", "4408-6160")).isTrue();
-        // Saved with country code and 9: compared in the stored form.
-        assertThat(phones.same("5492475408616", "2475 408616")).isTrue();
-    }
 }

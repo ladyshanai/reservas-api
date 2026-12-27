@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.reservas.api.common.calendar.CalendarDay;
 import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.exception.BusinessRuleException;
-import com.reservas.api.core.offering.repository.OfferingRepository;
+import com.reservas.api.core.offering.service.OfferingAccess;
 import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.domain.SlotStatus;
 import com.reservas.api.core.slot.repository.SlotRepository;
@@ -23,11 +23,11 @@ public class SlotQueryService {
     static final int DEFAULT_DAYS = 30;
     static final int MAX_DAYS = 90;
 
-    private final OfferingRepository offerings;
+    private final OfferingAccess offerings;
     private final SlotRepository slots;
     private final Clock clock;
 
-    public SlotQueryService(OfferingRepository offerings, SlotRepository slots, Clock clock) {
+    public SlotQueryService(OfferingAccess offerings, SlotRepository slots, Clock clock) {
         this.offerings = offerings;
         this.slots = slots;
         this.clock = clock;
@@ -46,10 +46,10 @@ public class SlotQueryService {
                 Slot::getDate, slot -> slot.freeSeats() > 0);
     }
 
-    /** Departures on sale that have not left yet, full or not. */
+    /** Departures that can be booked now, full or not. */
     @Transactional(readOnly = true)
     public List<Slot> upcomingSlots(Long offeringId, LocalDate from, LocalDate to) {
-        offerings.getActiveById(offeringId);
+        offerings.enabled(offeringId);
         LocalDate start = from != null ? from : LocalDate.now(clock);
         LocalDate end = to != null ? to : start.plusDays(DEFAULT_DAYS);
         if (end.isBefore(start) || start.plusDays(MAX_DAYS).isBefore(end)) {
@@ -58,7 +58,7 @@ public class SlotQueryService {
         LocalDateTime now = LocalDateTime.now(clock);
         return slots.findByOfferingIdAndStatusAndDateBetweenOrderByDateAscDepartureTimeAsc(
                         offeringId, SlotStatus.ACTIVE, start, end).stream()
-                .filter(slot -> slot.takesNewBookings() && !slot.hasDeparted(now))
+                .filter(slot -> slot.isBookable(now))
                 .toList();
     }
 }

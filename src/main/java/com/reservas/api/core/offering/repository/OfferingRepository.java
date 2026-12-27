@@ -5,22 +5,20 @@ import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
-import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.offering.domain.Offering;
+import com.reservas.api.core.offering.domain.OfferingStatus;
 
+/** To use a service in an operation, ask {@code OfferingAccess}, which checks that the company has it on. */
 public interface OfferingRepository extends JpaRepository<Offering, Long> {
 
-    List<Offering> findByActiveTrueOrderByName();
+    List<Offering> findByStatusOrderByName(OfferingStatus status);
+
+    List<Offering> findAllByOrderByName();
 
     Optional<Offering> findByCode(String code);
 
-    default Offering getActiveByCode(String code) {
-        return findByCode(code).filter(Offering::isActive)
-                .orElseThrow(() -> new NotFoundException("El servicio no está disponible."));
-    }
+    /** The ones that share the slots of another (parcels travel on door to door). */
+    List<Offering> findByBaseOfferingIdAndStatusNotOrderByName(Long baseOfferingId, OfferingStatus status);
 
-    default Offering getActiveById(Long id) {
-        return findById(id).filter(Offering::isActive)
-                .orElseThrow(() -> new NotFoundException("El servicio no existe."));
-    }
+    boolean existsByStatus(OfferingStatus status);
 }

@@ -73,7 +73,7 @@ class BookingCodeNotificationTest {
         assertThat(message.text())
                 .startsWith(companyName() + ": tu código de reserva es " + spaced(code) + " (Puerta a puerta, ")
                 .contains("Pagala antes de las ")
-                .endsWith("/mi-reserva con este código y tu teléfono.");
+                .endsWith("/mi-reserva con este código.");
     }
 
     @Test
@@ -105,7 +105,7 @@ class BookingCodeNotificationTest {
 
         String code = codeOf(client.send("/bookings", doorToDoor(phone, "SMS")).andExpect(status().isCreated()));
 
-        client.lookUp(code, phone).andExpect(status().isOk())
+        client.open(code).andExpect(status().isOk())
                 .andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"));
         Thread.sleep(300);
         assertThat(messages.pending()).isEmpty();
@@ -123,6 +123,13 @@ class BookingCodeNotificationTest {
     @Test
     void anUnknownChannelIsRejected() throws Exception {
         client.send("/bookings", doorToDoor(newPhone(), "TELEGRAM")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void theWebOffersTheChannelsOfTheProvider() throws Exception {
+        client.read("").andExpect(status().isOk())
+                .andExpect(jsonPath("$.messageChannels[0]").value("WHATSAPP"))
+                .andExpect(jsonPath("$.messageChannels[1]").value("SMS"));
     }
 
     // ------------------------------------------------------------------ helpers
@@ -161,7 +168,7 @@ class BookingCodeNotificationTest {
     private String exclusiveTrip(String phone, String channel) {
         LocalDate nextTuesday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
         return """
-                {"date":"%s","requestedTime":"08:00","direction":"OUTBOUND","passengers":2,
+                {"date":"%s","requestedTime":"08:00","passengers":2,
                  "originAddress":"Av. Siempreviva 742, Rojas","destinationAddress":"Aeroparque, CABA",
                  "flightCode":"ar1234",%s}
                 """.formatted(nextTuesday, customer(phone, channel));

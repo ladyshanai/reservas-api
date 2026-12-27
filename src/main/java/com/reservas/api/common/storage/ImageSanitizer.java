@@ -1,5 +1,7 @@
 package com.reservas.api.common.storage;
 
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -31,8 +33,13 @@ public class ImageSanitizer {
     private static final byte[] PNG_MAGIC = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
 
     public SanitizedImage sanitize(byte[] content) {
+        return sanitize(content, Integer.MAX_VALUE);
+    }
+
+    /** Same, and shrinks it to fit in a square of that side. A smaller one keeps its size. */
+    public SanitizedImage sanitize(byte[] content, int maxSide) {
         ImageFormat format = detect(content);
-        BufferedImage image = decode(content);
+        BufferedImage image = shrink(decode(content), maxSide);
         return new SanitizedImage(encode(image, format), format.contentType, format.extension);
     }
 
@@ -69,6 +76,27 @@ public class ImageSanitizer {
             }
             throw unreadable();
         }
+    }
+
+    /** Halves it step by step: in a single step a big image loses its thin lines. */
+    private static BufferedImage shrink(BufferedImage image, int maxSide) {
+        int longest = Math.max(image.getWidth(), image.getHeight());
+        if (longest <= maxSide) {
+            return image;
+        }
+        int nextLongest = Math.max(maxSide, longest / 2);
+        double scale = (double) nextLongest / longest;
+        int width = Math.max(1, (int) Math.round(image.getWidth() * scale));
+        int height = Math.max(1, (int) Math.round(image.getHeight() * scale));
+        BufferedImage smaller = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = smaller.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            graphics.drawImage(image, 0, 0, width, height, null);
+        } finally {
+            graphics.dispose();
+        }
+        return shrink(smaller, maxSide);
     }
 
     private static byte[] encode(BufferedImage image, ImageFormat format) {

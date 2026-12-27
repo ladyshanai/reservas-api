@@ -5,7 +5,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Code the customer uses, together with their phone, to look up a booking without an account.
+ * Code that identifies a booking. It is not a secret: alone it only shows the status (see BookingLookup).
  * 8 characters from an alphabet without look-alikes (no 0/O, 1/I/L): about 40 bits of randomness.
  */
 public final class BookingCode {

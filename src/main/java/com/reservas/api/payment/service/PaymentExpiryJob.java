@@ -10,8 +10,8 @@ import com.reservas.api.core.company.domain.Company;
 import com.reservas.api.core.company.repository.CompanyRepository;
 
 /**
- * Expires unpaid bookings whose time ran out, for every active company. Each booking goes in its own
- * transaction: one that fails (e.g. paid at that very moment) does not stop the others.
+ * Expires unpaid bookings whose time ran out, for every company, suspended ones included. Each booking goes in its own
+ * transaction: one that fails (e.g. paid at that very moment) does not stop the others, nor does a whole company.
  */
 @Component
 public class PaymentExpiryJob {
@@ -30,10 +30,18 @@ public class PaymentExpiryJob {
 
     @Scheduled(cron = "${app.payments.expiry-cron}", zone = "${app.time-zone}")
     public void run() {
-        for (Company company : companies.findByActiveTrue()) {
-            int expired = tenantContext.runAs(company.getId(), this::expireCurrentCompany);
-            if (expired > 0) {
-                log.info("Reservas vencidas sin pagar en {}: {}", company.getSlug(), expired);
+        for (Company company : companies.findAll()) {
+            try {
+                int expired = tenantContext.runAs(company.getId(), this::expireCurrentCompany);
+                tenantContext.runAs(company.getId(), () -> {
+                    payments.askAgain();
+                    return null;
+                });
+                if (expired > 0) {
+                    log.info("Reservas vencidas sin pagar en {}: {}", company.getSlug(), expired);
+                }
+            } catch (RuntimeException e) {
+                log.error("Error venciendo reservas sin pagar de {}", company.getSlug(), e);
             }
         }
     }

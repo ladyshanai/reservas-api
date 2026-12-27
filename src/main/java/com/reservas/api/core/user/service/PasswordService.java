@@ -1,17 +1,12 @@
 package com.reservas.api.core.user.service;
 
-import java.nio.charset.StandardCharsets;
-
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.security.crypto.password.PasswordEncoder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import com.reservas.api.common.exception.InvalidFieldException;
 import com.reservas.api.common.exception.NotFoundException;
-import com.reservas.api.common.exception.TooManyAttemptsException;
-import com.reservas.api.common.security.AttemptLimitConfig;
-import com.reservas.api.common.security.AttemptLimiter;
 import com.reservas.api.core.user.domain.User;
 import com.reservas.api.core.user.repository.UserRepository;
 
@@ -19,39 +14,32 @@ import com.reservas.api.core.user.repository.UserRepository;
 @Service
 public class PasswordService {
 
-    /** BCrypt takes up to 72 bytes; an accent or an emoji takes more than one. */
-    private static final int MAX_BYTES = 72;
+    private static final Logger log = LoggerFactory.getLogger(PasswordService.class);
 
     private final UserRepository users;
-    private final PasswordEncoder passwordEncoder;
-    private final AttemptLimiter attemptLimiter;
+    private final NewPassword newPasswords;
+    private final CurrentPassword current;
+    private final TransactionOperations transaction;
 
-    public PasswordService(UserRepository users, PasswordEncoder passwordEncoder,
-                           @Qualifier(AttemptLimitConfig.LOGIN) AttemptLimiter attemptLimiter) {
+    public PasswordService(UserRepository users, NewPassword newPasswords, CurrentPassword current,
+                           TransactionOperations transaction) {
         this.users = users;
-        this.passwordEncoder = passwordEncoder;
-        this.attemptLimiter = attemptLimiter;
+        this.newPasswords = newPasswords;
+        this.current = current;
+        this.transaction = transaction;
     }
 
-    /** The current password has the same limit of attempts as the login: an open session is no way to guess it. */
-    @Transactional
     public void change(Long userId, String currentPassword, String newPassword) {
-        String attemptKey = "password-change|" + userId;
-        if (attemptLimiter.isBlocked(attemptKey)) {
-            throw new TooManyAttemptsException();
-        }
-        User user = users.findById(userId).orElseThrow(() -> new NotFoundException("El usuario no existe."));
-        if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
-            attemptLimiter.recordFailure(attemptKey);
-            throw new InvalidFieldException("currentPassword", "La contraseña actual no es correcta.");
-        }
-        attemptLimiter.recordSuccess(attemptKey);
+        current.require(userId, currentPassword);
         if (currentPassword.equals(newPassword)) {
             throw new InvalidFieldException("newPassword", "La contraseña nueva tiene que ser distinta de la actual.");
         }
-        if (newPassword.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
-            throw new InvalidFieldException("newPassword", "La contraseña es muy larga");
-        }
-        user.changePassword(passwordEncoder.encode(newPassword));
+        String newHash = newPasswords.hash(newPassword);
+        transaction.executeWithoutResult(status -> userOf(userId).changePassword(newHash));
+        log.info("Contraseña cambiada: usuario={}", userId);
+    }
+
+    private User userOf(Long userId) {
+        return users.findById(userId).orElseThrow(() -> new NotFoundException("El usuario no existe."));
     }
 }

@@ -18,8 +18,9 @@ import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.core.booking.repository.BookingRepository;
-import com.reservas.api.core.booking.service.BookingLookup;
+import com.reservas.api.core.bookingaccess.service.BookingAccesses;
 import com.reservas.api.core.booking.service.HeldPlaceRelease;
+import com.reservas.api.core.offering.service.OfferingStatusService;
 import com.reservas.api.payment.domain.ManualPaymentMethod;
 import com.reservas.api.payment.domain.Payment;
 import com.reservas.api.payment.domain.PaymentStatus;
@@ -42,26 +43,36 @@ public class PaymentLedger {
 
     private static final String CHANGED = "El pago cambió mientras lo procesábamos. Probá de nuevo.";
 
-    private final BookingLookup lookup;
+    private final BookingAccesses accesses;
     private final BookingRepository bookings;
     private final PaymentRepository payments;
     private final HeldPlaceRelease heldPlaces;
+    private final OfferingStatusService offeringStatus;
+    private final BookingPaymentOptions options;
+    private final PaymentAccounts accounts;
     private final Clock clock;
 
-    public PaymentLedger(BookingLookup lookup, BookingRepository bookings, PaymentRepository payments,
-                         HeldPlaceRelease heldPlaces, Clock clock) {
-        this.lookup = lookup;
+    public PaymentLedger(BookingAccesses accesses, BookingRepository bookings, PaymentRepository payments,
+                         HeldPlaceRelease heldPlaces, OfferingStatusService offeringStatus, BookingPaymentOptions options,
+                         PaymentAccounts accounts, Clock clock) {
+        this.accesses = accesses;
         this.bookings = bookings;
         this.payments = payments;
         this.heldPlaces = heldPlaces;
+        this.offeringStatus = offeringStatus;
+        this.options = options;
+        this.accounts = accounts;
         this.clock = clock;
     }
 
-    /** A booking its customer can pay now. Code and phone prove it is theirs. */
+    /** A booking its customer can pay online now, from a browser that may manage it. */
     @Transactional(readOnly = true)
-    public PaymentCase awaiting(String code, String phone, String clientIp) {
-        Booking booking = lookup.find(code, phone, clientIp);
+    public PaymentCase awaitingOnline(String code, @Nullable String browserKey) {
+        Booking booking = accesses.require(code, browserKey);
         requireAwaitingPayment(booking);
+        if (!options.isPayableOnline(booking)) {
+            throw new BusinessRuleException("Esta reserva se paga directamente a la empresa.");
+        }
         return caseOf(booking);
     }
 
@@ -74,10 +85,10 @@ public class PaymentLedger {
         return caseOf(booking);
     }
 
-    /** Only the code is needed: what comes out of here says nothing about the customer. */
+    /** A booking, whatever its status, from a browser that may manage it. */
     @Transactional(readOnly = true)
-    public PaymentCase findByCode(String code, String clientIp) {
-        return caseOf(lookup.findByCodeOnly(code, clientIp));
+    public PaymentCase find(String code, @Nullable String browserKey) {
+        return caseOf(accesses.require(code, browserKey));
     }
 
     @Transactional(readOnly = true)
@@ -105,7 +116,11 @@ public class PaymentLedger {
         if (!Objects.equals(payment.getExternalId(), replacedExternalId)) {
             throw new ConflictException(CHANGED);
         }
-        payment.startCheckout(provider, checkout.externalId(), checkout.checkoutUrl());
+        if (checkout.accountId() != null) {
+            // Not if the company disconnected it meanwhile: nobody would close this checkout.
+            accounts.holdConnected(checkout.accountId());
+        }
+        payment.startCheckout(provider, checkout.externalId(), checkout.checkoutUrl(), checkout.accountId());
         payments.save(payment);
     }
 
@@ -141,11 +156,12 @@ public class PaymentLedger {
         return caseOf(booking);
     }
 
-    private static void collectOnline(Payment payment, Booking booking) {
+    private void collectOnline(Payment payment, Booking booking) {
         if (booking.getStatus() == BookingStatus.PENDING_PAYMENT) {
             payment.approve();
             booking.confirmPayment();
         } else {
+            offeringStatus.reopenForRefund(booking.getOffering());
             payment.oweRefund();
         }
     }
@@ -196,9 +212,13 @@ public class PaymentLedger {
         return bookings.findIdsAwaitingPaymentDueBy(BookingStatus.PENDING_PAYMENT, clock.instant());
     }
 
-    /** Expires one unpaid booking and gives its place back. Does nothing if it was paid or cancelled meanwhile. */
+    /**
+     * Expires one unpaid booking and gives its place back. Does nothing if it was paid or cancelled meanwhile.
+     *
+     * @param outcomeUnknown nobody could tell whether it was paid: it is asked again once the account is back
+     */
     @Transactional
-    public boolean expireIfOverdue(Long bookingId) {
+    public boolean expireIfOverdue(Long bookingId, boolean outcomeUnknown) {
         Booking booking = bookings.findById(bookingId).orElse(null);
         if (booking == null || !booking.isPaymentOverdue(clock.instant())) {
             return false;
@@ -207,8 +227,23 @@ public class PaymentLedger {
         heldPlaces.release(booking);
         payments.findByBookingId(bookingId)
                 .filter(payment -> payment.getStatus() == PaymentStatus.PENDING)
-                .ifPresent(Payment::expire);
+                .ifPresent(payment -> {
+                    payment.expire();
+                    payment.markOutcome(outcomeUnknown);
+                });
         return true;
+    }
+
+    /** Whether how that payment ended still has to be asked. */
+    @Transactional
+    public void markOutcome(Long bookingId, boolean unknown) {
+        payments.findByBookingId(bookingId).ifPresent(payment -> payment.markOutcome(unknown));
+    }
+
+    /** Bookings whose payment has to be asked again, now that its account answers. */
+    @Transactional(readOnly = true)
+    public List<Long> bookingsToAskAgain() {
+        return accounts.reachableId().map(payments::findOutcomeUnknown).orElse(List.of());
     }
 
     private void requireAwaitingPayment(Booking booking) {
@@ -225,7 +260,7 @@ public class PaymentLedger {
                 .map(payment -> new PaymentRecord(payment.getProvider(), payment.getStatus(), payment.isRefundable(),
                         payment.getCheckoutUrl(),
                         new Charge(payment.getExternalId(), booking.getCode(), payment.getAmount(),
-                                payment.getCurrency())))
+                                payment.getCurrency(), payment.getAccountId())))
                 .orElse(null);
         return new PaymentCase(booking.getId(), booking.getCode(), booking.getStatus(),
                 booking.getOffering().getName(), booking.getAppliedPrice(), booking.getCustomer().getEmail(),

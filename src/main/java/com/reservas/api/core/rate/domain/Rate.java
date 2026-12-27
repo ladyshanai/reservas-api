@@ -6,10 +6,12 @@ import java.util.Objects;
 
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import org.jspecify.annotations.Nullable;
 
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
 import com.reservas.api.core.offering.domain.Offering;
+import com.reservas.api.core.route.domain.Route;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -19,7 +21,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 /**
- * Price of an offering (or of one of its options, the {@code variant}) from a date on.
+ * Price of an offering (or of one of its options, the {@code variant}), for one route or for all of them, from a date on.
  * A price change is a new row, never an edit.
  */
 @Entity
@@ -38,6 +40,11 @@ public class Rate extends TenantEntity {
     @Column(nullable = false, length = 20, updatable = false)
     private String variant;
 
+    /** Null for every route without a price of its own. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "route_id", updatable = false)
+    private Route route;
+
     @Column(nullable = false, precision = 12, scale = 2, updatable = false)
     private BigDecimal amount;
 
@@ -53,15 +60,16 @@ public class Rate extends TenantEntity {
     }
 
     public Rate(Offering offering, BigDecimal amount, LocalDate validFrom) {
-        this(offering, STANDARD, amount, validFrom);
+        this(offering, STANDARD, null, amount, validFrom);
     }
 
-    public Rate(Offering offering, String variant, BigDecimal amount, LocalDate validFrom) {
+    public Rate(Offering offering, String variant, @Nullable Route route, BigDecimal amount, LocalDate validFrom) {
         if (amount == null || amount.signum() <= 0) {
             throw new BusinessRuleException("El precio debe ser mayor a cero.");
         }
         this.offering = Objects.requireNonNull(offering, "offering");
         this.variant = Objects.requireNonNull(variant, "variant");
+        this.route = route;
         this.amount = amount;
         this.currency = DEFAULT_CURRENCY;
         this.validFrom = Objects.requireNonNull(validFrom, "validFrom");
@@ -69,6 +77,7 @@ public class Rate extends TenantEntity {
 
     public Offering getOffering() { return offering; }
     public String getVariant() { return variant; }
+    public @Nullable Long getRouteId() { return route == null ? null : route.getId(); }
     public BigDecimal getAmount() { return amount; }
     public String getCurrency() { return currency; }
     public LocalDate getValidFrom() { return validFrom; }

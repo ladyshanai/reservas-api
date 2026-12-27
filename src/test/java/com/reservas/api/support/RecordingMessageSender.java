@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Primary;
 
+import com.reservas.api.core.booking.domain.ContactChannel;
 import com.reservas.api.notification.domain.OutgoingMessage;
 import com.reservas.api.notification.port.MessageDeliveryException;
 import com.reservas.api.notification.port.MessageSender;
@@ -26,6 +27,11 @@ public class RecordingMessageSender implements MessageSender {
 
     private final BlockingQueue<OutgoingMessage> sent = new LinkedBlockingQueue<>();
     private final AtomicBoolean failNext = new AtomicBoolean();
+
+    @Override
+    public List<ContactChannel> channels() {
+        return List.of(ContactChannel.WHATSAPP, ContactChannel.SMS);
+    }
 
     @Override
     public void send(OutgoingMessage message) {

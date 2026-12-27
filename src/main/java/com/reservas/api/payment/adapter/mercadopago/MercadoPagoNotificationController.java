@@ -11,12 +11,15 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.reservas.api.common.exception.BusinessException;
+import com.reservas.api.common.tenant.TenantContext;
 import com.reservas.api.common.web.PublicApi;
+import com.reservas.api.payment.repository.PaymentCompanies;
 import com.reservas.api.payment.service.PaymentService;
 
 /**
  * Notices of Mercado Pago (webhook) about an order. The body is not even read: the signature proves who calls,
- * and the state of the order is asked to Mercado Pago. Any error makes Mercado Pago send the notice again.
+ * and the state of the order is asked to Mercado Pago. All the companies share this address, because the application
+ * has only one: the order, which is signed, tells the company. Also a suspended one, whose customers may have just paid. Any error makes Mercado Pago send the notice again.
  */
 @RestController
 @ConditionalOnProperty(name = "app.payments.provider", havingValue = "mercadopago")
@@ -27,10 +30,15 @@ public class MercadoPagoNotificationController {
 
     private final MercadoPagoSignature signature;
     private final PaymentService payments;
+    private final PaymentCompanies companies;
+    private final TenantContext tenantContext;
 
-    MercadoPagoNotificationController(MercadoPagoSignature signature, PaymentService payments) {
+    MercadoPagoNotificationController(MercadoPagoSignature signature, PaymentService payments,
+                                      PaymentCompanies companies, TenantContext tenantContext) {
         this.signature = signature;
         this.payments = payments;
+        this.companies = companies;
+        this.tenantContext = tenantContext;
     }
 
     @PostMapping(PublicApi.PAYMENT_NOTIFICATIONS)
@@ -43,7 +51,12 @@ public class MercadoPagoNotificationController {
             throw new BusinessException(HttpStatus.UNAUTHORIZED, "La firma del aviso no es válida.");
         }
         if (ORDER.equals(type)) {
-            payments.refresh(dataId);
+            companies.companyOf(MercadoPagoGateway.PROVIDER, dataId).ifPresentOrElse(
+                    companyId -> tenantContext.runAs(companyId, () -> {
+                        payments.refresh(dataId);
+                        return null;
+                    }),
+                    () -> log.info("Aviso de un pago que no corresponde a ninguna reserva."));
         }
     }
 }

@@ -86,7 +86,7 @@ class ManualPaymentTest {
                 .andExpect(jsonPath("$.bookingCode").value(code))
                 .andExpect(jsonPath("$.status").value("CONFIRMED"));
 
-        client.lookUp(code, phone).andExpect(jsonPath("$.booking.status").value("CONFIRMED"));
+        client.open(code).andExpect(jsonPath("$.booking.status").value("CONFIRMED"));
         assertThat(paymentsOf(idOf(booked))).singleElement().satisfies(payment -> {
             assertThat(payment).containsEntry("provider", "CASH").containsEntry("status", "APPROVED")
                     .containsEntry("external_id", "user-" + admin.userId());
@@ -106,14 +106,14 @@ class ManualPaymentTest {
     @Test
     void replacesAnOnlinePaymentThatWasStartedAndNotPaid() throws Exception {
         ResultActions booked = bookSeats(1);
-        client.startCheckout(codeOf(booked), phone).andExpect(status().isCreated());
+        client.startCheckout(codeOf(booked)).andExpect(status().isCreated());
 
         collect(admin, idOf(booked), "TRANSFER").andExpect(status().isCreated());
 
         assertThat(paymentsOf(idOf(booked))).singleElement()
                 .satisfies(payment -> assertThat(payment).containsEntry("provider", "TRANSFER"));
         // The customer can no longer pay it online.
-        client.startCheckout(codeOf(booked), phone).andExpect(status().isUnprocessableContent());
+        client.startCheckout(codeOf(booked)).andExpect(status().isUnprocessableContent());
     }
 
     @Test
@@ -121,7 +121,7 @@ class ManualPaymentTest {
         data.exclusiveOffering(companyId);
         LocalDate tuesday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
         ResultActions booked = client.send("/exclusive-trips", """
-                {"date":"%s","requestedTime":"08:00","direction":"OUTBOUND","passengers":2,
+                {"date":"%s","requestedTime":"08:00","passengers":2,
                  "originAddress":"Av. Siempreviva 742, Rojas","destinationAddress":"Aeroparque, CABA",%s}
                 """.formatted(tuesday, customer(phone))).andExpect(status().isCreated());
 
@@ -131,9 +131,9 @@ class ManualPaymentTest {
     @Test
     void onlyABookingWaitingForItsPaymentAndInTimeCanBeCollected() throws Exception {
         ResultActions paid = bookSeats(1);
-        client.pay(codeOf(paid), phone);
+        client.pay(codeOf(paid));
         ResultActions cancelled = bookSeats(1);
-        client.changeStatus(codeOf(cancelled), phone, "CANCELLED").andExpect(status().isOk());
+        client.changeStatus(codeOf(cancelled), "CANCELLED").andExpect(status().isOk());
         ResultActions overdue = bookSeats(1);
         jdbc.update("UPDATE booking SET payment_due_at = now() - interval '1 minute' WHERE id = ?", idOf(overdue));
 
@@ -190,8 +190,8 @@ class ManualPaymentTest {
         return "/api/v1/admin/bookings/" + bookingId + "/payments";
     }
 
-    private static Long idOf(ResultActions booked) throws Exception {
-        return longAt(booked, "$.booking.id");
+    private Long idOf(ResultActions booked) throws Exception {
+        return data.bookingId(companyId, codeOf(booked));
     }
 
     private List<Map<String, Object>> paymentsOf(Long bookingId) {

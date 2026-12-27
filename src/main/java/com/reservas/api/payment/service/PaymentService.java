@@ -18,6 +18,7 @@ import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.payment.domain.ManualPaymentMethod;
 import com.reservas.api.payment.domain.PaymentStatus;
+import com.reservas.api.payment.port.PaymentAccountUnavailableException;
 import com.reservas.api.payment.port.PaymentGateway;
 import com.reservas.api.payment.port.PaymentGateway.Checkout;
 import com.reservas.api.payment.port.PaymentGateway.CheckoutRequest;
@@ -56,14 +57,16 @@ public class PaymentService {
     /**
      * Page where the customer pays a booking. A checkout still open is used again, so there are never two to pay.
      *
-     * @param email where the provider sends the receipt, if the booking has no email
+     * @param browserKey proves that the customer may manage the booking
+     * @param email      where the provider sends the receipt, if the booking has no email
+     * @param webAddress website of the company, where the customer comes back
      */
-    public String checkout(String code, String phone, @Nullable String email, String clientIp) {
-        PaymentCase found = ledger.awaiting(code, phone, clientIp);
+    public String checkout(String code, @Nullable String browserKey, @Nullable String email, String webAddress) {
+        PaymentCase found = ledger.awaitingOnline(code, browserKey);
         String resultPage = RETURN_PATH + found.code();
         Optional<PaymentRecord> started = onlinePayment(found);
         if (started.isPresent() && started.get().checkoutUrl() != null) {
-            PaymentOutcome outcome = gateway.outcomeOf(started.get().charge());
+            PaymentOutcome outcome = previousOutcome(started.get());
             if (outcome == PaymentOutcome.OPEN) {
                 return started.get().checkoutUrl();
             }
@@ -75,19 +78,30 @@ public class PaymentService {
         }
         Checkout checkout = gateway.createCheckout(new CheckoutRequest(found.code(),
                 found.offeringName() + " - reserva " + found.code(), found.price(), PaymentLedger.CURRENCY,
-                found.customerEmail() != null ? found.customerEmail() : email, resultPage, found.dueAt()));
+                found.customerEmail() != null ? found.customerEmail() : email, webAddress, resultPage,
+                found.dueAt()));
         ledger.startCheckout(found.bookingId(), externalIdOf(found), gateway.provider(), checkout);
         return checkout.checkoutUrl();
     }
 
+    /** An account is disconnected only once its checkouts are closed: then a new one starts, if there is another. */
+    private PaymentOutcome previousOutcome(PaymentRecord started) {
+        try {
+            return gateway.outcomeOf(started.charge());
+        } catch (PaymentAccountUnavailableException e) {
+            return PaymentOutcome.CLOSED;
+        }
+    }
+
     /**
      * The customer is back from the payment page: ask the provider and confirm the booking if the payment
-     * was approved. Only the code is needed: the answer says nothing about the customer, and the booking
-     * is confirmed only on the provider's word. Calling it again after a success changes nothing.
+     * was approved. Coming back proves nothing: the booking is confirmed only on the provider's word.
+     * Only for a browser that may manage the booking, so nobody else can make us ask the provider again and again;
+     * the others see the status we already know (see BookingLookup). Calling it again after a success changes nothing.
      * A payment under review answers with the booking still waiting for it.
      */
-    public PaymentResult confirm(String code, String clientIp) {
-        PaymentCase found = ledger.findByCode(code, clientIp);
+    public PaymentResult confirm(String code, @Nullable String browserKey) {
+        PaymentCase found = ledger.find(code, browserKey);
         PaymentRecord payment = found.payment();
         if (payment == null) {
             throw new BusinessRuleException(PaymentLedger.NOT_AWAITING);
@@ -191,11 +205,48 @@ public class PaymentService {
         }
     }
 
-    /** The booking was cancelled: its checkout is closed. If the customer paid it anyway, the money goes back. */
-    public void closeCheckout(Long bookingId) {
-        ledger.find(bookingId).ifPresent(found -> onlinePayment(found)
-                .filter(payment -> payment.status() == PaymentStatus.PENDING)
-                .ifPresent(payment -> settle(found, gateway.close(payment.charge()))));
+    /**
+     * The booking was cancelled, or the company is leaving the account: its checkout is closed. If the customer paid
+     * the cancelled one anyway, the money goes back.
+     *
+     * @return false if it may still be paid
+     */
+    public boolean closeCheckout(Long bookingId) {
+        PaymentCase found = ledger.find(bookingId).orElse(null);
+        Optional<PaymentRecord> pending = found == null ? Optional.empty()
+                : onlinePayment(found).filter(payment -> payment.status() == PaymentStatus.PENDING);
+        if (pending.isEmpty()) {
+            return true;
+        }
+        try {
+            PaymentOutcome outcome = gateway.close(pending.get().charge());
+            settle(found, outcome);
+            return isDecided(outcome);
+        } catch (PaymentAccountUnavailableException e) {
+            // It expires by itself, but someone may pay it before.
+            ledger.markOutcome(bookingId, true);
+            throw e;
+        }
+    }
+
+    /**
+     * Asks again about the payments nobody could tell the end of, now that their account answers. The ones that were
+     * paid are left to be refunded.
+     */
+    public void askAgain() {
+        for (Long bookingId : ledger.bookingsToAskAgain()) {
+            ledger.find(bookingId).ifPresent(found -> {
+                PaymentOutcome outcome = gateway.outcomeOf(found.payment().charge());
+                settle(found, outcome);
+                if (isDecided(outcome)) {
+                    ledger.markOutcome(bookingId, false);
+                }
+            });
+        }
+    }
+
+    private static boolean isDecided(PaymentOutcome outcome) {
+        return outcome != PaymentOutcome.OPEN && outcome != PaymentOutcome.IN_PROCESS;
     }
 
     /** Unpaid bookings of the current company whose time ran out. */
@@ -215,14 +266,19 @@ public class PaymentService {
         PaymentCase found = overdue.get();
         Optional<PaymentRecord> online = onlinePayment(found);
         if (online.isPresent()) {
-            PaymentOutcome outcome = gateway.close(online.get().charge());
-            settle(found, outcome);
-            boolean undecided = outcome == PaymentOutcome.OPEN || outcome == PaymentOutcome.IN_PROCESS;
-            if (undecided && !found.isOverdueFor(processingGrace, clock.instant())) {
-                return false;
+            boolean waitedEnough = found.isOverdueFor(processingGrace, clock.instant());
+            try {
+                PaymentOutcome outcome = gateway.close(online.get().charge());
+                settle(found, outcome);
+                if (!isDecided(outcome) && !waitedEnough) {
+                    return false;
+                }
+            } catch (PaymentAccountUnavailableException e) {
+                // Its account may never come back: the place cannot wait for it. The checkout expired by itself.
+                return waitedEnough && ledger.expireIfOverdue(bookingId, true);
             }
         }
-        return ledger.expireIfOverdue(bookingId);
+        return ledger.expireIfOverdue(bookingId, false);
     }
 
     private PaymentCase settle(PaymentCase found, PaymentOutcome outcome) {

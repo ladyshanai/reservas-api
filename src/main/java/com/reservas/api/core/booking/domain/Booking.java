@@ -3,6 +3,8 @@ package com.reservas.api.core.booking.domain;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
@@ -10,7 +12,7 @@ import java.util.UUID;
 
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
-import com.reservas.api.common.phone.PhoneFormat;
+import com.reservas.api.core.company.domain.PaymentMethod;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.slot.domain.Slot;
 
@@ -36,6 +38,8 @@ public class Booking extends TenantEntity {
 
     private static final Set<BookingStatus> FINAL_STATUSES = EnumSet.of(BookingStatus.REJECTED,
             BookingStatus.CANCELLED, BookingStatus.EXPIRED, BookingStatus.COMPLETED);
+
+    private static final DateTimeFormatter DAY_AND_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy 'a las' HH:mm");
 
     @Column(nullable = false, updatable = false, length = BookingCode.LENGTH)
     private String code;
@@ -64,13 +68,22 @@ public class Booking extends TenantEntity {
     @Column(name = "applied_price", precision = 12, scale = 2)
     private BigDecimal appliedPrice;
 
-    /** Until when an unpaid booking holds its seats (or day). Null for bookings that are not paid online. */
+    /** Until when an unpaid booking holds its seats (or day). Null for quoted bookings. */
     @Column(name = "payment_due_at")
     private Instant paymentDueAt;
+
+    /** How its customer chose to pay it. Null if the company made it, or it is quoted. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method", updatable = false, length = 20)
+    private PaymentMethod paymentMethod;
 
     /** Identifies the request that made it, so a retry does not book twice. Null if the client sent none. */
     @Column(name = "request_id", updatable = false)
     private UUID requestId;
+
+    /** Notice its customer accepted when booking (see CompanySettings): a later change of the rule does not reach it. */
+    @Column(name = "cancellation_notice_hours", nullable = false, updatable = false)
+    private int cancellationNoticeHours;
 
     @Column(name = "created_at", nullable = false, updatable = false, insertable = false)
     private Instant createdAt;
@@ -89,14 +102,6 @@ public class Booking extends TenantEntity {
     private Booking(String code, Customer customer) {
         this.code = BookingCode.normalize(code).orElseThrow(() -> new IllegalArgumentException("Invalid code"));
         this.customer = Objects.requireNonNull(customer, "customer");
-    }
-
-    /**
-     * Only the customer who made it, by its code and phone, can manage it without an account.
-     * The phone counts however it is written ("+54 9 2475 40-8616" is "2475408616").
-     */
-    public boolean belongsTo(String phone, PhoneFormat phones) {
-        return phones.same(customer.getPhone(), phone);
     }
 
     /**
@@ -151,6 +156,37 @@ public class Booking extends TenantEntity {
     public Booking requestedAs(UUID requestId) {
         this.requestId = requestId;
         return this;
+    }
+
+    /** How its customer chose to pay it, before saving it. */
+    public Booking toBePaidWith(PaymentMethod paymentMethod) {
+        this.paymentMethod = paymentMethod;
+        return this;
+    }
+
+    /** How long before the departure its customer can still cancel it once confirmed, before saving it. */
+    public Booking withCancellationNotice(int hours) {
+        this.cancellationNoticeHours = hours;
+        return this;
+    }
+
+    /** Until when its customer can cancel it on their own once confirmed. Without a notice, until it leaves. */
+    public LocalDateTime cancellableUntil(LocalDateTime departure) {
+        return departure.minusHours(cancellationNoticeHours);
+    }
+
+    /** Only what is already agreed: a booking still unpaid or without an accepted price can always be cancelled. */
+    public boolean isPastCancellationNotice(LocalDateTime departure, LocalDateTime now) {
+        return cancellationNoticeHours > 0 && status == BookingStatus.CONFIRMED
+                && !now.isBefore(cancellableUntil(departure));
+    }
+
+    /** For the customer. The company can cancel until the departure. */
+    public void requireWithinCancellationNotice(LocalDateTime departure, LocalDateTime now) {
+        if (isPastCancellationNotice(departure, now)) {
+            throw new BusinessRuleException("Se podía cancelar hasta el "
+                    + DAY_AND_TIME.format(cancellableUntil(departure)) + ". Comunicate con la empresa.");
+        }
     }
 
     /** The company sets (or corrects) the price while the customer has not answered yet. */
@@ -228,6 +264,8 @@ public class Booking extends TenantEntity {
     public BookingStatus getStatus() { return status; }
     public BigDecimal getAppliedPrice() { return appliedPrice; }
     public Instant getPaymentDueAt() { return paymentDueAt; }
+    public PaymentMethod getPaymentMethod() { return paymentMethod; }
+    public int getCancellationNoticeHours() { return cancellationNoticeHours; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

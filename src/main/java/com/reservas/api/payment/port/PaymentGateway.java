@@ -36,23 +36,27 @@ public interface PaymentGateway {
      * What the provider needs to charge a booking.
      *
      * @param payerEmail where the provider sends the receipt; null if the customer left none
-     * @param returnPath where the provider sends the customer back, relative to the web app
+     * @param webAddress the website of the company, where the provider sends the customer back
+     * @param returnPath the page of that website
      * @param expiresAt  the checkout cannot be paid after this moment
      */
     record CheckoutRequest(String bookingCode, String description, BigDecimal amount, String currency,
-                           @Nullable String payerEmail, String returnPath, Instant expiresAt) {
+                           @Nullable String payerEmail, String webAddress, String returnPath,
+                           Instant expiresAt) {
     }
 
     /**
      * A started checkout.
      *
      * @param checkoutUrl page where the customer pays (relative for the simulated provider)
+     * @param accountId   the account that collects it; null if the provider has none
      */
-    record Checkout(String externalId, String checkoutUrl) {
+    record Checkout(String externalId, String checkoutUrl, @Nullable String accountId) {
     }
 
     /** A checkout already started, with what it must charge: the provider's answer has to match it. */
-    record Charge(String externalId, String bookingCode, BigDecimal amount, String currency) {
+    record Charge(String externalId, String bookingCode, BigDecimal amount, String currency,
+                  @Nullable String accountId) {
     }
 
     enum RefundOutcome {

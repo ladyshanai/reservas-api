@@ -11,4 +11,8 @@ public class PaymentProviderException extends BusinessException {
         super(HttpStatus.SERVICE_UNAVAILABLE, "No pudimos comunicarnos con Mercado Pago. Probá de nuevo en unos minutos.");
         initCause(cause);
     }
+
+    protected PaymentProviderException(String message) {
+        super(HttpStatus.SERVICE_UNAVAILABLE, message);
+    }
 }

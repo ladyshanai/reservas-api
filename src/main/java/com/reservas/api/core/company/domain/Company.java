@@ -3,6 +3,8 @@ package com.reservas.api.core.company.domain;
 import java.time.Instant;
 import java.util.Objects;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -13,8 +15,10 @@ import jakarta.persistence.Table;
 /**
  * A company using the system (tenant root). It does not extend TenantEntity:
  * it is looked up by slug before knowing who the user is.
+ * An update writes only what changed, so a company editing its brand never undoes what the platform just decided.
  */
 @Entity
+@DynamicUpdate
 @Table(name = "company")
 public class Company {
 
@@ -28,8 +32,9 @@ public class Company {
     @Column(nullable = false, length = 120)
     private String name;
 
-    @Column(name = "logo_url", length = 500)
-    private String logoUrl;
+    /** File of its logo (see FileStorage). Null while it has none: the website shows its initials. */
+    @Column(name = "logo_key", length = 60)
+    private String logoKey;
 
     @Column(name = "primary_color", length = 7)
     private String primaryColor;
@@ -43,6 +48,10 @@ public class Company {
 
     @Column(length = 254)
     private String email;
+
+    /** The platform decides it, not the company: a brake on who collects online. */
+    @Column(name = "online_payments_allowed", nullable = false, insertable = false)
+    private boolean onlinePaymentsAllowed;
 
     @Column(nullable = false)
     private boolean active = true;
@@ -59,10 +68,31 @@ public class Company {
         this.name = Objects.requireNonNull(name, "name");
     }
 
+    public void changeBrand(String name, BrandColors colors) {
+        this.name = name.strip();
+        this.primaryColor = colors.primary();
+        this.secondaryColor = colors.secondary();
+    }
+
+    /** @param logoKey null to go back to the initials */
+    public void changeLogo(String logoKey) {
+        this.logoKey = logoKey;
+    }
+
     /** Public contact data; a blank value stops showing it. */
     public void changeContact(String whatsapp, String email) {
         this.whatsapp = blankToNull(whatsapp);
         this.email = blankToNull(email);
+    }
+
+    /** Only whoever runs the platform. It also needs an account where to collect. */
+    public void setOnlinePaymentsAllowed(boolean allowed) {
+        this.onlinePaymentsAllowed = allowed;
+    }
+
+    /** Its website and its panel stop answering, but nothing is deleted. */
+    public void setActive(boolean active) {
+        this.active = active;
     }
 
     private static String blankToNull(String value) {
@@ -72,11 +102,12 @@ public class Company {
     public Long getId() { return id; }
     public String getSlug() { return slug; }
     public String getName() { return name; }
-    public String getLogoUrl() { return logoUrl; }
+    public String getLogoKey() { return logoKey; }
     public String getPrimaryColor() { return primaryColor; }
     public String getSecondaryColor() { return secondaryColor; }
     public String getWhatsapp() { return whatsapp; }
     public String getEmail() { return email; }
+    public boolean isOnlinePaymentsAllowed() { return onlinePaymentsAllowed; }
     public boolean isActive() { return active; }
     public Instant getCreatedAt() { return createdAt; }
 }

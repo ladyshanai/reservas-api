@@ -2,84 +2,68 @@ package com.reservas.api.payment.adapter.mercadopago;
 
 import com.reservas.api.common.exception.InvalidFieldException;
 import com.reservas.api.payment.adapter.mercadopago.MercadoPagoOrder.*;
+import com.reservas.api.payment.adapter.mercadopago.MercadoPagoApi.NotFoundException;
+import com.reservas.api.payment.adapter.mercadopago.MercadoPagoApi.TokenRefusedException;
+import com.reservas.api.payment.port.AccountTokens;
+import com.reservas.api.payment.port.AccountTokens.AccountToken;
 import com.reservas.api.payment.port.PaymentGateway;
-import com.reservas.api.payment.port.PaymentProviderException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestClientResponseException;
 
 import java.math.RoundingMode;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 /**
  * Charges with Mercado Pago: Checkout Pro over the Orders API. The customer pays on Mercado Pago's page, so card
- * data never touches this app. The access token only goes in the header of these calls and is never logged.
+ * data never touches this app. Each order belongs to the account of its company, whose token only goes in the header of
+ * these calls and is never logged.
  */
 @Component
 @ConditionalOnProperty(name = "app.payments.provider", havingValue = "mercadopago")
-public class MercadoPagoGateway implements PaymentGateway {
+class MercadoPagoGateway implements PaymentGateway {
 
     private static final Logger log = LoggerFactory.getLogger(MercadoPagoGateway.class);
 
+    static final String PROVIDER = "MERCADO_PAGO";
     private static final String ORDERS = "/v1/orders";
     private static final String IDEMPOTENCY_KEY = "X-Idempotency-Key";
     /** Cash paid at a store may take days to arrive, and a booking only holds its place for a while. */
     private static final List<String> NOT_ALLOWED_TYPES = List.of("ticket");
     private static final Set<HttpStatusCode> REFUSED =
             Set.of(HttpStatus.BAD_REQUEST, HttpStatus.CONFLICT, HttpStatus.UNPROCESSABLE_CONTENT);
-    private static final Pattern ERROR_CODE = Pattern.compile("\"code\"\\s*:\\s*\"([a-z0-9_]{1,80})\"");
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
-    /** Two calls in a row still fit in the 22 seconds Mercado Pago waits for the answer to a notice. */
-    private static final Duration READ_TIMEOUT = Duration.ofSeconds(8);
 
-    private final RestClient api;
-    private final String publicUrl;
+    private final MercadoPagoApi api;
+    private final AccountTokens tokens;
     /** Mercado Pago only brings the customer back on its own to a public https page: not to localhost. */
     private final @Nullable String autoReturn;
     private final Clock clock;
 
-    public MercadoPagoGateway(@Value("${app.payments.mercadopago.api-url}") String apiUrl,
-                              @Value("${app.payments.mercadopago.access-token}") String accessToken,
-                              @Value("${app.public-url}") String publicUrl, Clock clock) {
-        if (accessToken.isBlank()) {
-            throw new IllegalStateException("Falta MP_ACCESS_TOKEN para cobrar con Mercado Pago.");
-        }
-        JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build());
-        requests.setReadTimeout(READ_TIMEOUT);
-        this.api = RestClient.builder().baseUrl(apiUrl).requestFactory(requests)
-                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                .build();
-        this.publicUrl = publicUrl.replaceAll("/+$", "");
+    MercadoPagoGateway(MercadoPagoApi api, AccountTokens tokens, @Value("${app.public-url}") String publicUrl,
+                       Clock clock) {
+        this.api = api;
+        this.tokens = tokens;
         this.autoReturn = publicUrl.startsWith("https://") ? "all" : null;
         this.clock = clock;
     }
 
     @Override
     public String provider() {
-        return "MERCADO_PAGO";
+        return PROVIDER;
     }
 
     @Override
@@ -88,27 +72,27 @@ public class MercadoPagoGateway implements PaymentGateway {
             throw new InvalidFieldException("email", "Ingresá un email para recibir el comprobante de Mercado Pago.");
         }
         String amount = request.amount().setScale(2, RoundingMode.UNNECESSARY).toPlainString();
-        String returnUrl = publicUrl + request.returnPath();
+        String returnUrl = request.webAddress() + request.returnPath();
         NewOrder order = new NewOrder("online", "manual", request.bookingCode(), amount, timeLeft(request),
                 new Payer(request.payerEmail().trim()), List.of(new Item(request.description(), amount, 1)),
                 new Config(new Online(returnUrl, returnUrl, returnUrl, autoReturn), new PaymentMethod(NOT_ALLOWED_TYPES)));
-        MercadoPagoOrder created = call(() -> api.post().uri(ORDERS)
+        AccountToken account = tokens.forNewPayment();
+        MercadoPagoOrder created = call(account, MercadoPagoGateway::order, () -> api.client().post().uri(ORDERS)
                 .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
-                .contentType(MediaType.APPLICATION_JSON).body(order)
-                .retrieve().body(MercadoPagoOrder.class));
+                .contentType(MediaType.APPLICATION_JSON).body(order));
         if (created.id() == null || created.checkoutUrl() == null) {
-            throw unexpected("la orden creada no trae su identificador o su página de pago");
+            throw MercadoPagoApi.unexpected("la orden creada no trae su identificador o su página de pago");
         }
-        return new Checkout(created.id(), created.checkoutUrl());
+        return new Checkout(created.id(), created.checkoutUrl(), account.accountId());
     }
 
     @Override
     public PaymentOutcome outcomeOf(Charge charge) {
         MercadoPagoOrder order;
         try {
-            order = call(() -> api.get().uri(ORDERS + "/{id}", charge.externalId())
-                    .retrieve().body(MercadoPagoOrder.class));
-        } catch (OrderNotFoundException e) {
+            order = call(accountOf(charge), MercadoPagoGateway::order,
+                    () -> api.client().get().uri(ORDERS + "/{id}", charge.externalId()));
+        } catch (NotFoundException e) {
             log.warn("Mercado Pago no conoce una orden guardada: se toma como cerrada sin pagar.");
             return PaymentOutcome.CLOSED;
         }
@@ -120,12 +104,12 @@ public class MercadoPagoGateway implements PaymentGateway {
     @Override
     public PaymentOutcome close(Charge charge) {
         try {
-            call(() -> api.post().uri(ORDERS + "/{id}/cancel", charge.externalId())
-                    .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
-                    .retrieve()
-                    .onStatus(REFUSED::contains, (request, response) -> { })
-                    .toBodilessEntity());
-        } catch (OrderNotFoundException e) {
+            call(accountOf(charge), request -> request.retrieve()
+                            .onStatus(REFUSED::contains, (sent, response) -> { })
+                            .toBodilessEntity(),
+                    () -> api.client().post().uri(ORDERS + "/{id}/cancel", charge.externalId())
+                            .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString()));
+        } catch (NotFoundException e) {
             log.debug("La orden no existe: se confirma al consultarla.");
         }
         return outcomeOf(charge);
@@ -134,19 +118,29 @@ public class MercadoPagoGateway implements PaymentGateway {
     /** An empty body asks for the whole amount. Mercado Pago refuses to refund twice, whatever the key. */
     @Override
     public RefundOutcome refund(Charge charge) {
-        boolean accepted = call(() -> api.post().uri(ORDERS + "/{id}/refund", charge.externalId())
-                .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
-                .contentType(MediaType.APPLICATION_JSON)
-                .retrieve()
-                .onStatus(REFUSED::contains, (request, response) ->
-                        log.warn("Mercado Pago no aceptó una devolución ({} {})", response.getStatusCode().value(),
-                                errorCodes(new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8))))
-                .toBodilessEntity()).getStatusCode().is2xxSuccessful();
+        boolean accepted = call(accountOf(charge), request -> request.retrieve()
+                        .onStatus(REFUSED::contains, (sent, response) ->
+                                log.warn("Mercado Pago no aceptó una devolución ({} {})",
+                                        response.getStatusCode().value(), MercadoPagoApi.errorCodes(
+                                                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8))))
+                        .toBodilessEntity(),
+                () -> api.client().post().uri(ORDERS + "/{id}/refund", charge.externalId())
+                        .header(IDEMPOTENCY_KEY, UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)).getStatusCode().is2xxSuccessful();
         // Refused also when it was already refunded: the order tells which one it is.
         if (outcomeOf(charge) == PaymentOutcome.REFUNDED) {
             return RefundOutcome.DONE;
         }
         return accepted ? RefundOutcome.IN_PROCESS : RefundOutcome.REFUSED;
+    }
+
+    /** The one that collects it, even if the company were to connect another one later. */
+    private AccountToken accountOf(Charge charge) {
+        return tokens.forPaymentOf(charge.accountId());
+    }
+
+    private static MercadoPagoOrder order(RestClient.RequestHeadersSpec<?> request) {
+        return request.retrieve().body(MercadoPagoOrder.class);
     }
 
     private PaymentOutcome outcomeOf(String status) {
@@ -158,7 +152,7 @@ public class MercadoPagoGateway implements PaymentGateway {
             case "failed", "canceled", "expired" -> PaymentOutcome.CLOSED;
             case "refunded" -> PaymentOutcome.REFUNDED;
             case "charged_back" -> PaymentOutcome.DISPUTED;
-            default -> throw unexpected("estado de orden desconocido: " + status);
+            default -> throw MercadoPagoApi.unexpected("estado de orden desconocido: " + status);
         };
     }
 
@@ -169,7 +163,11 @@ public class MercadoPagoGateway implements PaymentGateway {
                 && order.totalAmount() != null && order.totalAmount().compareTo(charge.amount()) == 0
                 && (order.currency() == null || order.currency().equals(charge.currency()));
         if (!same) {
-            throw unexpected("la orden no coincide con la reserva");
+            throw MercadoPagoApi.unexpected("la orden no coincide con la reserva");
+        }
+        if (order.userId() != null && !order.userId().equals(charge.accountId())) {
+            // Its documentation does not say clearly whose id it is, so it only leaves a trace.
+            log.warn("La orden figura a nombre de otra cuenta de Mercado Pago que la conectada.");
         }
     }
 
@@ -179,41 +177,18 @@ public class MercadoPagoGateway implements PaymentGateway {
         return "PT" + Math.max(1, minutes) + "M";
     }
 
-    private static <T> T call(Supplier<T> request) {
-        T answer;
+    /** With another token if the first one expired. A second refusal is an error. */
+    private <T> T call(AccountToken token, Function<RestClient.RequestHeadersSpec<?>, T> read,
+                       Supplier<RestClient.RequestHeadersSpec<?>> request) {
         try {
-            answer = request.get();
-        } catch (HttpClientErrorException.NotFound e) {
-            throw new OrderNotFoundException(e);
-        } catch (RestClientResponseException e) {
-            // The body may repeat the customer's data: only the status and the error codes go to the log.
-            log.error("Mercado Pago respondió {} {}", e.getStatusCode().value(),
-                    errorCodes(e.getResponseBodyAsString()));
-            throw new PaymentProviderException(e);
-        } catch (RestClientException e) {
-            log.error("Mercado Pago no respondió ({})", e.getClass().getSimpleName());
-            throw new PaymentProviderException(e);
+            return once(token, read, request);
+        } catch (TokenRefusedException e) {
+            return once(tokens.replacing(token), read, request);
         }
-        if (answer == null) {
-            throw unexpected("respuesta vacía");
-        }
-        return answer;
     }
 
-    /** Only the codes, such as "invalid_credentials": they never carry data. */
-    private static List<String> errorCodes(String body) {
-        return ERROR_CODE.matcher(body).results().map(code -> code.group(1)).toList();
-    }
-
-    private static PaymentProviderException unexpected(String reason) {
-        log.error("Respuesta inesperada de Mercado Pago: {}", reason);
-        return new PaymentProviderException(new IllegalStateException(reason));
-    }
-
-    private static final class OrderNotFoundException extends PaymentProviderException {
-
-        private OrderNotFoundException(Throwable cause) {
-            super(cause);
-        }
+    private <T> T once(AccountToken token, Function<RestClient.RequestHeadersSpec<?>, T> read,
+                       Supplier<RestClient.RequestHeadersSpec<?>> request) {
+        return api.call(() -> read.apply(request.get().headers(headers -> headers.setBearerAuth(token.value()))));
     }
 }

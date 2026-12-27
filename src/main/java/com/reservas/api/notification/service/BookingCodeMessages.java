@@ -17,16 +17,17 @@ public class BookingCodeMessages {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
-    private final String lookupUrl;
+    /** Page where the customer looks their booking up. */
+    private static final String LOOKUP_PAGE = "/mi-reserva";
+
     private final ZoneId zone;
 
-    public BookingCodeMessages(@Value("${app.notifications.booking-lookup-url}") String lookupUrl,
-                               @Value("${app.time-zone}") String timeZone) {
-        this.lookupUrl = lookupUrl;
+    public BookingCodeMessages(@Value("${app.time-zone}") String timeZone) {
         this.zone = ZoneId.of(timeZone);
     }
 
-    public String bookingCode(BookingCreated booking, String companyName) {
+    /** @param website address of the company, without a final slash */
+    public String bookingCode(BookingCreated booking, String companyName, String website) {
         StringBuilder text = new StringBuilder()
                 .append(companyName).append(": tu código de reserva es ").append(readable(booking.code()))
                 .append(" (").append(booking.offeringName()).append(", ").append(DATE.format(booking.date()))
@@ -35,8 +36,8 @@ public class BookingCodeMessages {
             text.append(" Pagala antes de las ").append(deadline(booking.paymentDueAt()))
                     .append(" para confirmarla.");
         }
-        return text.append(" Consultala en ").append(lookupUrl)
-                .append(" con este código y tu teléfono.").toString();
+        return text.append(" Consultala en ").append(website).append(LOOKUP_PAGE)
+                .append(" con este código.").toString();
     }
 
     /** "K7MQ3XPA" -> "K7MQ 3XPA", easier to read and type. */

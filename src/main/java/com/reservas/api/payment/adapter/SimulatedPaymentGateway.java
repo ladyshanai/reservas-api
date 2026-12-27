@@ -27,7 +27,7 @@ public class SimulatedPaymentGateway implements PaymentGateway {
     @Override
     public Checkout createCheckout(CheckoutRequest request) {
         log.warn("Pago SIMULADO para la reserva {}: se aprueba sin cobrar.", request.bookingCode());
-        return new Checkout("sim-" + UUID.randomUUID(), request.returnPath());
+        return new Checkout("sim-" + UUID.randomUUID(), request.returnPath(), null);
     }
 
     @Override

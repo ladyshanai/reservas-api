@@ -14,7 +14,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -55,8 +54,6 @@ import com.reservas.api.common.security.AuthenticatedUser;
 import com.reservas.api.common.tenant.TenantContext;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.slot.domain.Slot;
-import com.reservas.api.payment.adapter.mercadopago.MercadoPagoGateway;
-import com.reservas.api.payment.port.PaymentGateway.CheckoutRequest;
 import com.reservas.api.payment.service.PaymentExpiryJob;
 import com.reservas.api.support.PublicClient;
 import com.reservas.api.support.TestData;
@@ -64,11 +61,12 @@ import com.reservas.api.support.TestData;
 /** Paying with Mercado Pago, against a stub that answers over HTTP like its Orders API. */
 @SpringBootTest(properties = {"app.payments.provider=mercadopago", "app.payments.mercadopago.webhook-secret=secreto"})
 @AutoConfigureMockMvc
-@Import({TestcontainersConfiguration.class, TestData.class})
+@Import({TestcontainersConfiguration.class, TestData.class, ConnectedAccounts.class})
 class MercadoPagoFlowTest {
 
     private static final MercadoPagoStub MERCADO_PAGO = new MercadoPagoStub();
     private static final String REFUNDS = "/api/v1/admin/bookings/{id}/refunds";
+    private static final String NOTICES = "/api/v1/public/payment-notifications";
     private static final String EMAIL = "ana@example.com";
 
     private final MockMvc mvc;
@@ -77,27 +75,29 @@ class MercadoPagoFlowTest {
     private final JdbcTemplate jdbc;
     private final TenantContext tenantContext;
     private final PaymentExpiryJob expiryJob;
+    private final ConnectedAccounts accounts;
 
     MercadoPagoFlowTest(MockMvc mvc, TestData data, Clock clock, JdbcTemplate jdbc, TenantContext tenantContext,
-                        PaymentExpiryJob expiryJob) {
+                        PaymentExpiryJob expiryJob, ConnectedAccounts accounts) {
         this.mvc = mvc;
         this.data = data;
         this.clock = clock;
         this.jdbc = jdbc;
         this.tenantContext = tenantContext;
         this.expiryJob = expiryJob;
+        this.accounts = accounts;
     }
 
     @DynamicPropertySource
     static void mercadoPago(DynamicPropertyRegistry registry) {
-        registry.add("app.payments.mercadopago.api-url", MERCADO_PAGO::url);
-        registry.add("app.payments.mercadopago.access-token", () -> MercadoPagoStub.TOKEN);
+        ConnectedAccounts.configure(registry, MERCADO_PAGO);
     }
 
     private Long companyId;
     private Offering doorToDoor;
     private Slot slot;
     private AuthenticatedUser admin;
+    private String account;
     private PublicClient client;
     private String phone;
 
@@ -109,6 +109,7 @@ class MercadoPagoFlowTest {
         data.rate(companyId, doorToDoor, "15000.00", today);
         slot = data.slot(companyId, doorToDoor, today.plusDays(7), 4);
         admin = data.admin(companyId);
+        account = accounts.connect(MERCADO_PAGO, companyId, admin.userId());
         client = PublicClient.of(mvc, data.slugOf(companyId));
         phone = newPhone();
     }
@@ -139,15 +140,9 @@ class MercadoPagoFlowTest {
     }
 
     @Test
-    void itOnlyAsksToBringTheCustomerBackOnItsOwnToAPublicPage() throws Exception {
+    void fromLocalhostItDoesNotAskToBringTheCustomerBackOnItsOwn() throws Exception {
         String code = started();
         assertThat(MERCADO_PAGO.requestOf(code)).doesNotContain("auto_return");
-
-        new MercadoPagoGateway(MERCADO_PAGO.url(), MercadoPagoStub.TOKEN, "https://reservas.example.com", clock)
-                .createCheckout(new CheckoutRequest("PUBLICA1", "Viaje", new BigDecimal("15000.00"), "ARS", EMAIL,
-                        "/pago/resultado?codigo=PUBLICA1", clock.instant().plusSeconds(1800)));
-        assertThat((String) JsonPath.read(MERCADO_PAGO.requestOf("PUBLICA1"), "$.config.online.auto_return"))
-                .isEqualTo("all");
     }
 
     @Test
@@ -165,7 +160,7 @@ class MercadoPagoFlowTest {
     void withoutAnEmailItAsksForOne() throws Exception {
         String code = bookSeats(1);
 
-        client.startCheckout(code, phone).andExpect(status().isUnprocessableContent())
+        client.startCheckout(code).andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.errors.email").exists());
         assertThat(MERCADO_PAGO.ordersOf(code)).isEmpty();
     }
@@ -178,6 +173,18 @@ class MercadoPagoFlowTest {
         client.confirmPayment(code).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"));
 
         assertThat(paymentOf(code)).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void whoOnlyHasTheCodeNeverMakesUsAskMercadoPago() throws Exception {
+        String code = started();
+        MERCADO_PAGO.customer(code, "processed");
+        // Any question to Mercado Pago would now fail with a 503.
+        MERCADO_PAGO.setDown(true);
+        PublicClient stranger = PublicClient.of(mvc, data.slugOf(companyId));
+
+        stranger.lookUp(code).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_PAYMENT"));
+        stranger.confirmPayment(code).andExpect(status().isNotFound());
     }
 
     @Test
@@ -264,7 +271,7 @@ class MercadoPagoFlowTest {
         String code = started();
         MERCADO_PAGO.customer(code, "processed");
 
-        mvc.perform(post(client.url("/payment-notifications")).param("data.id", MERCADO_PAGO.orderOf(code))
+        mvc.perform(post(NOTICES).param("data.id", MERCADO_PAGO.orderOf(code))
                 .param("type", "order").header("x-request-id", "r1").header("x-signature", signature))
                 .andExpect(status().isUnauthorized());
 
@@ -277,22 +284,58 @@ class MercadoPagoFlowTest {
         String other = started();
         MERCADO_PAGO.customer(other, "processed");
 
-        mvc.perform(post(client.url("/payment-notifications")).param("data.id", MERCADO_PAGO.orderOf(other))
+        mvc.perform(post(NOTICES).param("data.id", MERCADO_PAGO.orderOf(other))
                 .param("type", "order").header("x-request-id", "r1")
                 .header("x-signature", signature(MERCADO_PAGO.orderOf(paid), "r1")))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void aNoticeOfAnotherCompanyOrUnknownOrderIsIgnored() throws Exception {
+    void aNoticeOfAnUnknownOrderIsIgnored() throws Exception {
+        notice("ORDDESCONOCIDA").andExpect(status().isOk());
+    }
+
+    @Test
+    void theCustomersOfASuspendedCompanyWhoJustPaidStillCount() throws Exception {
         String code = started();
         MERCADO_PAGO.customer(code, "processed");
-        PublicClient otherCompany = PublicClient.of(mvc, data.slugOf(data.newCompany()));
+        jdbc.update("UPDATE company SET active = FALSE WHERE id = ?", companyId);
 
-        notice(otherCompany, MERCADO_PAGO.orderOf(code)).andExpect(status().isOk());
-        notice("ORDDESCONOCIDA").andExpect(status().isOk());
+        notice(MERCADO_PAGO.orderOf(code)).andExpect(status().isOk());
 
-        assertThat(bookingOf(code)).isEqualTo("PENDING_PAYMENT");
+        assertThat(bookingOf(code)).isEqualTo("CONFIRMED");
+    }
+
+    @Test
+    void eachCompanyCollectsInItsOwnAccount() throws Exception {
+        String mine = paid();
+        String myAccount = account;
+        Long myCompany = companyId;
+        setUp();
+        String theirs = paid();
+
+        assertThat(MERCADO_PAGO.accountOf(MERCADO_PAGO.orderOf(mine))).isEqualTo(myAccount);
+        assertThat(MERCADO_PAGO.accountOf(MERCADO_PAGO.orderOf(theirs))).isEqualTo(account).isNotEqualTo(myAccount);
+        assertThat(paymentColumn(theirs, "account_id")).isEqualTo(account);
+
+        // One notice only reaches the booking of its order.
+        MERCADO_PAGO.customer(mine, "refunded");
+        notice(MERCADO_PAGO.orderOf(mine)).andExpect(status().isOk());
+        assertThat(paymentOf(theirs)).isEqualTo("APPROVED");
+        companyId = myCompany;
+        assertThat(paymentOf(mine)).isEqualTo("REFUNDED");
+    }
+
+    @Test
+    void theCustomerComesBackToTheWebsiteOfTheCompany() throws Exception {
+        String slug = data.slugOf(companyId);
+        String code = bookSeats(1);
+
+        client.at(slug + ".localhost").send("/bookings/" + code + "/checkouts", """
+                {"email":"%s"}""".formatted(EMAIL)).andExpect(status().isCreated());
+
+        assertThat((String) JsonPath.read(MERCADO_PAGO.requestOf(code), "$.config.online.success_url"))
+                .isEqualTo("http://" + slug + ".localhost:5173/pago/resultado?codigo=" + code);
     }
 
     @Test
@@ -370,7 +413,7 @@ class MercadoPagoFlowTest {
     void cancellingClosesTheOrder() throws Exception {
         String code = started();
 
-        client.changeStatus(code, phone, "CANCELLED").andExpect(status().isOk());
+        client.changeStatus(code, "CANCELLED").andExpect(status().isOk());
 
         await().untilAsserted(() ->
                 assertThat(MERCADO_PAGO.statusOf(MERCADO_PAGO.orderOf(code))).isEqualTo("canceled"));
@@ -378,11 +421,24 @@ class MercadoPagoFlowTest {
     }
 
     @Test
+    void cancellingTheDepartureClosesTheOrdersOfItsBookings() throws Exception {
+        String code = started();
+
+        mvc.perform(patch("/api/v1/admin/slots/{id}", slot.getId()).with(as(admin)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(bookingOf(code)).isEqualTo("CANCELLED");
+        await().untilAsserted(() ->
+                assertThat(MERCADO_PAGO.statusOf(MERCADO_PAGO.orderOf(code))).isEqualTo("canceled"));
+    }
+
+    @Test
     void cancellingWhatWasJustPaidLeavesTheMoneyToRefund() throws Exception {
         String code = started();
         MERCADO_PAGO.customer(code, "processed");
 
-        client.changeStatus(code, phone, "CANCELLED").andExpect(status().isOk());
+        client.changeStatus(code, "CANCELLED").andExpect(status().isOk());
 
         await().untilAsserted(() -> assertThat(paymentOf(code)).isEqualTo("TO_REFUND"));
         assertThat(bookingOf(code)).isEqualTo("CANCELLED");
@@ -464,16 +520,42 @@ class MercadoPagoFlowTest {
     }
 
     @Test
+    void theHomePageRemindsOfCancelledBookingsPaidOnlineUntilTheyAreRefunded() throws Exception {
+        paid();
+        String byHand = bookSeats(1);
+        collect(byHand).andExpect(status().isCreated());
+        cancel(byHand);
+        // One still stands and the other was collected by the company: nothing to give back from here.
+        dashboard().andExpect(jsonPath("$.pending.doorToDoorCancelledPaid").value(0))
+                .andExpect(jsonPath("$.pending.firstDoorToDoorCancelledPaidDate").isEmpty());
+
+        phone = newPhone();
+        String code = cancelledAfterPaying();
+        dashboard().andExpect(jsonPath("$.pending.doorToDoorCancelledPaid").value(1))
+                .andExpect(jsonPath("$.pending.firstDoorToDoorCancelledPaidDate").value(slot.getDate().toString()))
+                .andExpect(jsonPath("$.pending.exclusiveTripCancelledPaid").value(0))
+                .andExpect(jsonPath("$.pending.doorToDoorRefunds").value(0));
+        mvc.perform(get("/api/v1/admin/dashboard").with(as(data.admin(data.newCompany()))))
+                .andExpect(jsonPath("$.pending.doorToDoorCancelledPaid").value(0));
+
+        refund(code).andExpect(status().isCreated());
+        dashboard().andExpect(jsonPath("$.pending.doorToDoorCancelledPaid").value(0));
+    }
+
+    @Test
     void anExclusiveTripIsRefundedTheSameWay() throws Exception {
         data.exclusiveOffering(companyId);
         LocalDate tuesday = LocalDate.now(clock).with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
         String code = codeOf(client.send("/exclusive-trips", """
-                {"date":"%s","requestedTime":"08:00","direction":"OUTBOUND","passengers":2,
+                {"date":"%s","requestedTime":"08:00","passengers":2,
                  "originAddress":"Rojas","destinationAddress":"Aeroparque",%s}
                 """.formatted(tuesday, customer(phone))).andExpect(status().isCreated()));
         checkout(code).andExpect(status().isCreated());
         MERCADO_PAGO.customer(code, "processed");
         client.confirmPayment(code).andExpect(status().isOk());
+        jdbc.update("UPDATE booking SET status = 'CANCELLED' WHERE company_id = ? AND code = ?", companyId, code);
+        dashboard().andExpect(jsonPath("$.pending.exclusiveTripCancelledPaid").value(1))
+                .andExpect(jsonPath("$.pending.doorToDoorCancelledPaid").value(0));
         jdbc.update("UPDATE booking SET status = 'EXPIRED' WHERE company_id = ? AND code = ?", companyId, code);
         jdbc.update("UPDATE payment SET status = 'TO_REFUND' WHERE booking_id = ?", bookingIdOf(code));
         dashboard().andExpect(jsonPath("$.pending.exclusiveTripRefunds").value(1))
@@ -609,22 +691,18 @@ class MercadoPagoFlowTest {
 
     private ResultActions checkout(String code) throws Exception {
         return client.send("/bookings/" + code + "/checkouts", """
-                {"phone":"%s","email":"%s"}""".formatted(phone, EMAIL));
+                {"email":"%s"}""".formatted(EMAIL));
     }
 
     private ResultActions collect(String code) throws Exception {
-        Long bookingId = longAt(client.lookUp(code, phone), "$.booking.id");
+        Long bookingId = bookingIdOf(code);
         return mvc.perform(post("/api/v1/admin/bookings/{id}/payments", bookingId).with(as(admin)).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"method\":\"CASH\"}"));
     }
 
-    private ResultActions notice(String orderId) throws Exception {
-        return notice(client, orderId);
-    }
-
     /** As Mercado Pago sends it: no session, no CSRF token, and the signature of the application. */
-    private ResultActions notice(PublicClient company, String orderId) throws Exception {
-        return mvc.perform(post(company.url("/payment-notifications")).param("data.id", orderId).param("type", "order")
+    private ResultActions notice(String orderId) throws Exception {
+        return mvc.perform(post(NOTICES).param("data.id", orderId).param("type", "order")
                 .header("x-request-id", "r1").header("x-signature", signature(orderId, "r1"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"type\":\"order\"}"));
     }

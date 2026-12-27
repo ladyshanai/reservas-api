@@ -8,7 +8,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Stops the application at startup if a simulated provider is chosen while the web is published on a real
- * domain: it would confirm bookings without charging them, or never tell customers their code.
+ * domain: it would confirm bookings without charging them, or write messages to the log that nobody receives.
+ * To publish it without automatic messages there is {@code NOTIFICATIONS_PROVIDER=none}.
  */
 @Component
 public class SimulatedProvidersCheck {

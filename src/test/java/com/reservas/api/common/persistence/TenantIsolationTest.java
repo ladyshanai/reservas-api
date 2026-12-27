@@ -17,6 +17,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.reservas.api.TestcontainersConfiguration;
 import com.reservas.api.common.tenant.TenantContext;
@@ -26,27 +28,42 @@ import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.core.booking.domain.Customer;
 import com.reservas.api.core.booking.repository.BookingRepository;
 import com.reservas.api.core.company.domain.Company;
+import com.reservas.api.core.company.domain.CompanyPaymentMethod;
+import com.reservas.api.core.company.domain.CompanySettings;
+import com.reservas.api.core.company.domain.PaymentDetails;
+import com.reservas.api.core.company.domain.PaymentMethod;
+import com.reservas.api.core.company.repository.CompanyPaymentMethodRepository;
 import com.reservas.api.core.company.repository.CompanyRepository;
+import com.reservas.api.core.company.repository.CompanySettingsRepository;
 import com.reservas.api.core.offering.domain.BusinessModule;
 import com.reservas.api.core.offering.domain.Offering;
+import com.reservas.api.core.offering.domain.OfferingSchedule;
 import com.reservas.api.core.offering.domain.PricingMode;
 import com.reservas.api.core.offering.repository.OfferingRepository;
+import com.reservas.api.core.offering.repository.OfferingScheduleRepository;
+import com.reservas.api.core.rate.domain.Rate;
+import com.reservas.api.core.rate.repository.RateRepository;
+import com.reservas.api.core.route.domain.Route.RouteDetails;
+import com.reservas.api.core.route.domain.Route;
+import com.reservas.api.core.route.repository.RouteRepository;
 import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.repository.SlotRepository;
 import com.reservas.api.core.user.domain.Role;
 import com.reservas.api.core.user.domain.User;
 import com.reservas.api.core.user.repository.UserRepository;
-import com.reservas.api.transfers.domain.ExclusiveTrip;
-import com.reservas.api.transfers.domain.ExclusiveTrip.TripDetails;
-import com.reservas.api.transfers.domain.Parcel;
-import com.reservas.api.transfers.domain.Parcel.ParcelDetails;
-import com.reservas.api.transfers.domain.ParcelSize;
-import com.reservas.api.transfers.domain.ParcelType;
-import com.reservas.api.transfers.domain.PassengerTransfer;
-import com.reservas.api.transfers.domain.TripDirection;
-import com.reservas.api.transfers.repository.ExclusiveTripRepository;
-import com.reservas.api.transfers.repository.ParcelRepository;
-import com.reservas.api.transfers.repository.PassengerTransferRepository;
+import com.reservas.api.payment.domain.PaymentAccount;
+import com.reservas.api.payment.domain.PaymentAccount.SealedTokens;
+import com.reservas.api.payment.repository.PaymentAccountRepository;
+import com.reservas.api.transfers.doortodoor.domain.PassengerTransfer;
+import com.reservas.api.transfers.doortodoor.repository.PassengerTransferRepository;
+import com.reservas.api.transfers.exclusive.domain.ExclusiveTrip;
+import com.reservas.api.transfers.exclusive.domain.ExclusiveTrip.TripDetails;
+import com.reservas.api.transfers.exclusive.repository.ExclusiveTripRepository;
+import com.reservas.api.transfers.parcel.domain.Parcel;
+import com.reservas.api.transfers.parcel.domain.Parcel.ParcelDetails;
+import com.reservas.api.transfers.parcel.domain.ParcelSize;
+import com.reservas.api.transfers.parcel.domain.ParcelType;
+import com.reservas.api.transfers.parcel.repository.ParcelRepository;
 
 /**
  * Guarantees that a company cannot see, modify or delete data of another one.
@@ -62,6 +79,9 @@ class TenantIsolationTest {
 
     private final TenantContext tenantContext;
     private final CompanyRepository companies;
+    private final CompanySettingsRepository settings;
+    private final CompanyPaymentMethodRepository paymentMethods;
+    private final PaymentAccountRepository paymentAccounts;
     private final OfferingRepository offerings;
     private final UserRepository users;
     private final SlotRepository slots;
@@ -69,18 +89,31 @@ class TenantIsolationTest {
     private final PassengerTransferRepository transfers;
     private final ParcelRepository parcels;
     private final ExclusiveTripRepository exclusiveTrips;
+    private final RouteRepository routes;
+    private final OfferingScheduleRepository schedules;
+    private final RateRepository rates;
+    private final TransactionTemplate transaction;
 
     TenantIsolationTest(TenantContext tenantContext,
                         CompanyRepository companies,
+                        CompanySettingsRepository settings,
+                        CompanyPaymentMethodRepository paymentMethods, PaymentAccountRepository paymentAccounts,
                         OfferingRepository offerings,
                         UserRepository users,
                         SlotRepository slots,
                         BookingRepository bookings,
                         PassengerTransferRepository transfers,
                         ParcelRepository parcels,
-                        ExclusiveTripRepository exclusiveTrips) {
+                        ExclusiveTripRepository exclusiveTrips,
+                        RouteRepository routes,
+                        OfferingScheduleRepository schedules,
+                        RateRepository rates,
+                        PlatformTransactionManager transactionManager) {
         this.tenantContext = tenantContext;
         this.companies = companies;
+        this.settings = settings;
+        this.paymentMethods = paymentMethods;
+        this.paymentAccounts = paymentAccounts;
         this.offerings = offerings;
         this.users = users;
         this.slots = slots;
@@ -88,6 +121,10 @@ class TenantIsolationTest {
         this.transfers = transfers;
         this.parcels = parcels;
         this.exclusiveTrips = exclusiveTrips;
+        this.routes = routes;
+        this.schedules = schedules;
+        this.rates = rates;
+        this.transaction = new TransactionTemplate(transactionManager);
     }
 
     private CompanyData a;
@@ -131,6 +168,47 @@ class TenantIsolationTest {
 
         assertThat(found.getId()).isEqualTo(a.user().getId());
         assertThat(found.getCompanyId()).isEqualTo(a.companyId());
+    }
+
+    @Test
+    void eachCompanyOnlySeesItsOwnSettings() {
+        CompanySettings ofB = tenantContext.runAs(b.companyId(), () -> settings.saveAndFlush(new CompanySettings()));
+
+        asA(() -> {
+            assertThat(settings.findAll()).isEmpty();
+            assertThat(settings.findById(ofB.getId())).isEmpty();
+            return null;
+        });
+    }
+
+    @Test
+    void eachCompanyOnlySeesItsOwnPaymentMethods() {
+        CompanyPaymentMethod ofB = new CompanyPaymentMethod(PaymentMethod.TRANSFER);
+        ofB.change(true, new PaymentDetails(null, "Titular B", "alias.de.b", null), b.user().getId(), Instant.now());
+        asB(() -> paymentMethods.saveAndFlush(ofB));
+
+        asA(() -> {
+            assertThat(paymentMethods.findAll()).isEmpty();
+            assertThat(paymentMethods.findById(ofB.getId())).isEmpty();
+            return null;
+        });
+    }
+
+    @Test
+    void eachCompanyOnlySeesItsOwnPaymentAccount() {
+        asB(() -> {
+            PaymentAccount account = new PaymentAccount();
+            account.connect("account-" + System.nanoTime(), "B", true,
+                    new SealedTokens("access", "refresh", Instant.now()), b.user().getId(), Instant.now());
+            return paymentAccounts.saveAndFlush(account);
+        });
+
+        asA(() -> {
+            assertThat(paymentAccounts.findFirstBy()).isEmpty();
+            assertThat(paymentAccounts.findAll()).isEmpty();
+            return null;
+        });
+        assertThat(asB(() -> paymentAccounts.findFirstBy())).isPresent();
     }
 
     @Test
@@ -187,10 +265,47 @@ class TenantIsolationTest {
 
     @Test
     void theDatabaseRejectsAnExclusiveTripPointingToABookingOfAnotherCompany() {
-        ExclusiveTrip crossed = new ExclusiveTrip(b.booking(), new TripDetails(LocalDate.now(), LocalTime.NOON,
-                TripDirection.OUTBOUND, "Origen", "Destino", 1, null));
+        ExclusiveTrip crossed = new ExclusiveTrip(b.booking(), null, new TripDetails(LocalDate.now(), LocalTime.NOON,
+                null, "Origen", "Destino", 1, null));
 
         assertThatThrownBy(() -> asA(() -> exclusiveTrips.save(crossed)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void routesOfAnotherCompanyDoNotExist() {
+        assertThat(asA(() -> routes.findById(b.route().getId()))).isEmpty();
+        assertThat(asA(routes::findAllByOrderByName)).extracting(Route::getId).containsExactly(a.route().getId());
+        assertThat(asA(routes::findByOnRequestTrueAndActiveTrueOrderByName)).hasSize(1);
+        assertThat(asA(() -> routes.findFirstByNameIgnoreCase("ida")).orElseThrow().getId())
+                .isEqualTo(a.route().getId());
+    }
+
+    /** The update by query is filtered by company too. */
+    @Test
+    void renamingARouteOfAnotherCompanyTouchesNoDeparture() {
+        LocalDate today = LocalDate.now();
+
+        assertThat(asA(() -> transaction.<Integer>execute(status ->
+                slots.renameRouteFrom(b.route().getId(), "Otro", today, LocalTime.MIDNIGHT)))).isZero();
+        assertThat(asB(() -> transaction.<Integer>execute(status ->
+                slots.renameRouteFrom(b.route().getId(), "Otro", today, LocalTime.MIDNIGHT)))).isEqualTo(2);
+    }
+
+    @Test
+    void theDatabaseRejectsAnythingPointingToARouteOfAnotherCompany() {
+        LocalDate date = LocalDate.now().plusDays(9);
+
+        assertThatThrownBy(() -> asA(() -> slots.save(new Slot(a.offering(), date, LocalTime.NOON, b.route(), 4))))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> asA(() -> schedules.save(
+                new OfferingSchedule(a.offering(), date.getDayOfWeek(), LocalTime.NOON, b.route(), 4))))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> asA(() -> rates.save(
+                new Rate(a.offering(), Rate.STANDARD, b.route(), BigDecimal.TEN, date))))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> asA(() -> exclusiveTrips.save(new ExclusiveTrip(a.booking(), b.route(),
+                new TripDetails(date, LocalTime.NOON, b.route().getId(), "Origen", "Destino", 1, null)))))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
@@ -201,6 +316,7 @@ class TenantIsolationTest {
             assertThat(users.count()).isEqualTo(1);
             assertThat(offerings.count()).isEqualTo(1);
             assertThat(slots.count()).isEqualTo(2);
+            assertThat(routes.count()).isEqualTo(1);
             return null;
         });
     }
@@ -224,16 +340,17 @@ class TenantIsolationTest {
                     new Offering("TRANSFER", "Traslado", BusinessModule.TRANSFERS, PricingMode.FIXED));
             User user = users.save(new User("Admin " + suffix, PHONE, null, "test-hash", Role.ADMIN));
             LocalDate date = LocalDate.now().plusDays(7);
-            Slot slot = slots.save(new Slot(offering, date, LocalTime.of(3, 0), "Ida", 4));
-            Slot freeSlot = slots.save(new Slot(offering, date, LocalTime.of(16, 0), "Vuelta", 4));
+            Route route = routes.save(new Route(new RouteDetails("Ida", "Rojas", "Capital", true)));
+            Slot slot = slots.save(new Slot(offering, date, LocalTime.of(3, 0), route, 4));
+            Slot freeSlot = slots.save(new Slot(offering, date, LocalTime.of(16, 0), route, 4));
             Booking booking = bookings.save(
                     Booking.awaitingPayment(BookingCode.random(), CUSTOMER, offering, slot, 1, new BigDecimal("15000.00"),
                             Instant.now().plusSeconds(1800)));
-            return new CompanyData(company.getId(), offering, user, slot, freeSlot, booking);
+            return new CompanyData(company.getId(), offering, route, user, slot, freeSlot, booking);
         });
     }
 
-    private record CompanyData(Long companyId, Offering offering, User user,
+    private record CompanyData(Long companyId, Offering offering, Route route, User user,
                                Slot slot, Slot freeSlot, Booking booking) {
     }
 }

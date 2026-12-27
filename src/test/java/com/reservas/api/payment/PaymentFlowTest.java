@@ -4,6 +4,7 @@ import static com.reservas.api.support.PublicClient.codeOf;
 import static com.reservas.api.support.PublicClient.customer;
 import static com.reservas.api.support.PublicClient.newPhone;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -81,7 +82,7 @@ class PaymentFlowTest {
     void aPaidBookingIsConfirmed() throws Exception {
         String code = bookSeats(2);
 
-        client.startCheckout(code, phone)
+        client.startCheckout(code)
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.checkoutUrl").value("/pago/resultado?codigo=" + code));
         client.confirmPayment(code)
@@ -90,33 +91,72 @@ class PaymentFlowTest {
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.customer").doesNotExist());
 
-        client.lookUp(code, phone).andExpect(jsonPath("$.booking.status").value("CONFIRMED"));
+        client.open(code).andExpect(jsonPath("$.booking.status").value("CONFIRMED"));
         assertThat(paymentStatusOf(code)).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void theOwnerSeesHowThePaymentStandsApartFromTheBooking() throws Exception {
+        String code = bookSeats(1);
+        client.open(code)
+                .andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"))
+                .andExpect(jsonPath("$.paymentStatus").value(nullValue()));
+
+        client.startCheckout(code);
+        client.open(code).andExpect(jsonPath("$.paymentStatus").value("PENDING"));
+        client.confirmPayment(code);
+        client.open(code)
+                .andExpect(jsonPath("$.booking.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.paymentStatus").value("APPROVED"));
+
+        client.changeStatus(code, "CANCELLED")
+                .andExpect(jsonPath("$.booking.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.paymentStatus").value("APPROVED"));
+    }
+
+    @Test
+    void aBookingMarkedConfirmedWithoutAPaymentIsNotShownAsPaid() throws Exception {
+        String code = bookSeats(1);
+        jdbc.update("update booking set status = 'CONFIRMED' where company_id = ? and code = ?", companyId, code);
+
+        client.open(code)
+                .andExpect(jsonPath("$.booking.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.paymentStatus").value(nullValue()));
+    }
+
+    @Test
+    void theCodeAloneSaysNothingAboutThePayment() throws Exception {
+        String code = bookSeats(1);
+        client.pay(code);
+
+        client.lookUp(code)
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.paymentStatus").doesNotExist());
     }
 
     @Test
     void confirmingAgainChangesNothingAndAPaidBookingCannotBePaidTwice() throws Exception {
         String code = bookSeats(1);
-        client.pay(code, phone);
+        client.pay(code);
 
         client.confirmPayment(code).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"));
-        client.startCheckout(code, phone)
+        client.startCheckout(code)
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail").value("La reserva no está esperando un pago."));
     }
 
     @Test
-    void theCheckoutNeedsTheCustomersPhone() throws Exception {
+    void theCheckoutNeedsABrowserThatMayManageTheBooking() throws Exception {
         String code = bookSeats(1);
 
-        client.startCheckout(code, newPhone()).andExpect(status().isNotFound());
-        client.startCheckout("ZZZZZZZZ", phone).andExpect(status().isNotFound());
+        PublicClient.of(mvc, data.slugOf(companyId)).startCheckout(code).andExpect(status().isNotFound());
+        client.startCheckout("ZZZZZZZZ").andExpect(status().isNotFound());
     }
 
     @Test
     void checkoutsAtTheSameTimeLeaveOnePayment() throws Exception {
         String code = bookSeats(1);
-        Callable<Integer> checkout = () -> client.startCheckout(code, phone).andReturn().getResponse().getStatus();
+        Callable<Integer> checkout = () -> client.startCheckout(code).andReturn().getResponse().getStatus();
 
         try (ExecutorService executor = Executors.newFixedThreadPool(6)) {
             for (Future<Integer> answer : executor.invokeAll(Collections.nCopies(6, checkout))) {
@@ -133,14 +173,14 @@ class PaymentFlowTest {
         client.confirmPayment(code).andExpect(status().isUnprocessableContent());
         client.confirmPayment("ZZZZZZZZ")
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.detail").value("No encontramos una reserva con ese código."));
-        client.lookUp(code, phone).andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"));
+                .andExpect(jsonPath("$.detail").value("No encontramos esa reserva en este dispositivo."));
+        client.open(code).andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"));
     }
 
     @Test
     void anUnpaidBookingExpiresAndGivesItsSeatsBack() throws Exception {
         String code = bookSeats(3);
-        client.startCheckout(code, phone).andExpect(status().isCreated());
+        client.startCheckout(code).andExpect(status().isCreated());
         freeSeats().andExpect(jsonPath("$[0].freeSeats").value(1));
 
         timeToPayRunsOut(code);
@@ -149,7 +189,7 @@ class PaymentFlowTest {
                 .andExpect(jsonPath("$.detail").value("Se venció el tiempo para pagar. Hacé una nueva reserva."));
 
         assertThat(expireNow()).isEqualTo(1);
-        client.lookUp(code, phone).andExpect(jsonPath("$.booking.status").value("EXPIRED"));
+        client.open(code).andExpect(jsonPath("$.booking.status").value("EXPIRED"));
         freeSeats().andExpect(jsonPath("$[0].freeSeats").value(4));
         assertThat(paymentStatusOf(code)).isEqualTo("EXPIRED");
         assertThat(expireNow()).isZero();
@@ -160,18 +200,18 @@ class PaymentFlowTest {
         String code = bookSeats(1);
 
         assertThat(expireNow()).isZero();
-        client.lookUp(code, phone).andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"));
+        client.open(code).andExpect(jsonPath("$.booking.status").value("PENDING_PAYMENT"));
     }
 
     @Test
     void anUnpaidBookingCanBeCancelledAndGivesItsSeatsBack() throws Exception {
         String code = bookSeats(2);
 
-        client.changeStatus(code, phone, "CANCELLED")
+        client.changeStatus(code, "CANCELLED")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.booking.status").value("CANCELLED"));
         freeSeats().andExpect(jsonPath("$[0].freeSeats").value(4));
-        client.startCheckout(code, phone).andExpect(status().isUnprocessableContent());
+        client.startCheckout(code).andExpect(status().isUnprocessableContent());
     }
 
     @Test
@@ -184,7 +224,7 @@ class PaymentFlowTest {
         timeToPayRunsOut(code);
         assertThat(expireNow()).isEqualTo(1);
 
-        client.lookUp(code, phone).andExpect(jsonPath("$.booking.status").value("EXPIRED"));
+        client.open(code).andExpect(jsonPath("$.booking.status").value("EXPIRED"));
         bookExclusive(tuesday, newPhone()).andExpect(status().isCreated());
     }
 
@@ -197,7 +237,7 @@ class PaymentFlowTest {
 
     private ResultActions bookExclusive(LocalDate date, String customerPhone) throws Exception {
         return client.send("/exclusive-trips", """
-                {"date":"%s","requestedTime":"08:00","direction":"OUTBOUND","passengers":2,
+                {"date":"%s","requestedTime":"08:00","passengers":2,
                  "originAddress":"Av. Siempreviva 742, Rojas","destinationAddress":"Aeroparque, CABA",%s}
                 """.formatted(date, customer(customerPhone)));
     }

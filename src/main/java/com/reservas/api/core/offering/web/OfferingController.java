@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.reservas.api.common.web.PublicApi;
+import com.reservas.api.core.offering.domain.OfferingStatus;
 import com.reservas.api.core.offering.repository.OfferingRepository;
 import com.reservas.api.core.offering.web.dto.OfferingResponse;
 
@@ -18,9 +19,9 @@ public class OfferingController {
         this.offerings = offerings;
     }
 
-    /** Public: customers pick a service; the admin panel uses the same list. */
+    /** Public: the services customers can book. The panel has its own list (AdminOfferingController). */
     @GetMapping(PublicApi.BASE + "/offerings")
     public List<OfferingResponse> list() {
-        return offerings.findByActiveTrueOrderByName().stream().map(OfferingResponse::from).toList();
+        return offerings.findByStatusOrderByName(OfferingStatus.ENABLED).stream().map(OfferingResponse::from).toList();
     }
 }

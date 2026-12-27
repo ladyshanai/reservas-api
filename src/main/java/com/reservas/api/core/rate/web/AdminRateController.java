@@ -30,7 +30,7 @@ public class AdminRateController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public RateResponse create(@PathVariable Long offeringId, @Valid @RequestBody CreateRateRequest request) {
-        return RateResponse.from(rateService.create(offeringId, request.variant(), request.amount(),
+        return RateResponse.from(rateService.create(offeringId, request.variant(), request.routeId(), request.amount(),
                 request.validFrom()));
     }
 

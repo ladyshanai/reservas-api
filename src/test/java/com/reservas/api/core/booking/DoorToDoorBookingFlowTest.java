@@ -123,18 +123,18 @@ class DoorToDoorBookingFlowTest {
     }
 
     @Test
-    void theCustomerLooksUpAndCancelsWithCodeAndPhone() throws Exception {
+    void theCustomerOpensAndCancelsTheirBooking() throws Exception {
         data.rate(companyId, offering, "15000.00", today);
         String code = codeOf(book(slot.getId(), 3));
 
-        // As a person types it: lowercase, with a dash, phone with spaces.
+        // As a person types it: lowercase, with a dash.
         String typed = (code.substring(0, 4) + "-" + code.substring(4)).toLowerCase();
-        client.lookUp(typed, phone.substring(0, 4) + " " + phone.substring(4))
+        client.open(typed)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.booking.code").value(code))
                 .andExpect(jsonPath("$.booking.seats").value(3));
 
-        client.changeStatus(code, phone, "CANCELLED")
+        client.changeStatus(code, "CANCELLED")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.booking.status").value("CANCELLED"));
 
@@ -143,26 +143,11 @@ class DoorToDoorBookingFlowTest {
     }
 
     @Test
-    void aWrongPhoneOrCodeFindsNothingAndSaysTheSame() throws Exception {
-        data.rate(companyId, offering, "15000.00", today);
-        String code = codeOf(book(slot.getId(), 1));
-
-        for (ResultActions attempt : new ResultActions[] {
-                client.lookUp(code, newPhone()),
-                client.lookUp("ZZZZZZZZ", phone),
-                client.lookUp("not a code", phone),
-                client.changeStatus(code, newPhone(), "CANCELLED")}) {
-            attempt.andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.detail").value("No encontramos una reserva con ese código y teléfono."));
-        }
-    }
-
-    @Test
     void aDoorToDoorBookingCanOnlyBeCancelledByTheCustomer() throws Exception {
         data.rate(companyId, offering, "15000.00", today);
         String code = codeOf(book(slot.getId(), 1));
 
-        client.changeStatus(code, phone, "COMPLETED")
+        client.changeStatus(code, "COMPLETED")
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.detail").value("Solo se puede cancelar la reserva."));
     }
@@ -175,7 +160,7 @@ class DoorToDoorBookingFlowTest {
 
         outsider.read("/offerings/{id}/slots", offering.getId()).andExpect(status().isNotFound());
         outsider.send("/bookings", body(slot.getId(), 1)).andExpect(status().isNotFound());
-        outsider.lookUp(code, phone).andExpect(status().isNotFound());
+        outsider.open(code).andExpect(status().isNotFound());
     }
 
     @Test

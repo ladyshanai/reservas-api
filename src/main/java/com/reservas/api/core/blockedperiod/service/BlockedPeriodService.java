@@ -19,7 +19,7 @@ import com.reservas.api.core.booking.domain.BookingStatus;
 import com.reservas.api.core.booking.repository.BookingRepository;
 import com.reservas.api.core.booking.web.dto.AffectedBookingResponse;
 import com.reservas.api.core.offering.domain.Offering;
-import com.reservas.api.core.offering.repository.OfferingRepository;
+import com.reservas.api.core.offering.service.OfferingAccess;
 import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.domain.SlotStatus;
 import com.reservas.api.core.slot.repository.SlotRepository;
@@ -33,13 +33,13 @@ import com.reservas.api.core.slot.service.SlotGenerationService;
 public class BlockedPeriodService {
 
     private final BlockedPeriodRepository blockedPeriods;
-    private final OfferingRepository offerings;
+    private final OfferingAccess offerings;
     private final BookingRepository bookings;
     private final SlotRepository slots;
     private final SlotGenerationService generation;
     private final Clock clock;
 
-    public BlockedPeriodService(BlockedPeriodRepository blockedPeriods, OfferingRepository offerings,
+    public BlockedPeriodService(BlockedPeriodRepository blockedPeriods, OfferingAccess offerings,
                                 BookingRepository bookings, SlotRepository slots,
                                 SlotGenerationService generation, Clock clock) {
         this.blockedPeriods = blockedPeriods;
@@ -50,10 +50,12 @@ public class BlockedPeriodService {
         this.clock = clock;
     }
 
-    /** Current and future blocks. */
+    /** Current and future blocks, without the ones of disabled services: they are back if the service is. */
     @Transactional(readOnly = true)
     public List<BlockedPeriod> listCurrent() {
-        return blockedPeriods.findByEndDateGreaterThanEqualOrderByStartDate(LocalDate.now(clock));
+        return blockedPeriods.findByEndDateGreaterThanEqualOrderByStartDate(LocalDate.now(clock)).stream()
+                .filter(BlockedPeriodService::isInUse)
+                .toList();
     }
 
     /** Bookings going on that would stop this block, to see them before trying it. Changes nothing. */
@@ -86,6 +88,7 @@ public class BlockedPeriodService {
     @Transactional
     public void delete(Long periodId) {
         BlockedPeriod period = blockedPeriods.findById(periodId)
+                .filter(BlockedPeriodService::isInUse)
                 .orElseThrow(() -> new NotFoundException("El bloqueo no existe."));
         blockedPeriods.delete(period);
         blockedPeriods.flush();
@@ -93,11 +96,16 @@ public class BlockedPeriodService {
         generation.generateForCurrentCompany();
     }
 
+    /** True too for the whole company. */
+    private static boolean isInUse(BlockedPeriod period) {
+        return period.getOffering() == null || period.getOffering().isOperational();
+    }
+
     private BlockedPeriod newPeriod(Long offeringId, LocalDate from, LocalDate to, String reason) {
         if (from.isBefore(LocalDate.now(clock))) {
             throw new BusinessRuleException("No se pueden bloquear días pasados.");
         }
-        Offering offering = offeringId == null ? null : offerings.getActiveById(offeringId);
+        Offering offering = offeringId == null ? null : offerings.operational(offeringId);
         return new BlockedPeriod(offering, from, to, reason);
     }
 

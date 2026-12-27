@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import com.reservas.api.common.web.CompanyAddress;
 import com.reservas.api.core.booking.service.BookingCreated;
 import com.reservas.api.core.company.domain.Company;
 import com.reservas.api.core.company.repository.CompanyRepository;
@@ -24,20 +25,22 @@ import com.reservas.api.notification.port.MessageSender;
 public class BookingCodeNotifier {
 
     private static final Logger log = LoggerFactory.getLogger(BookingCodeNotifier.class);
-    private static final String FALLBACK_SENDER = "Tu reserva";
 
     private final MessageSender sender;
     private final BookingCodeMessages messages;
     private final CompanyRepository companies;
+    private final CompanyAddress addresses;
     private final String countryCode;
     private final String mobilePrefix;
 
     public BookingCodeNotifier(MessageSender sender, BookingCodeMessages messages, CompanyRepository companies,
+                               CompanyAddress addresses,
                                @Value("${app.notifications.default-country-code}") String countryCode,
                                @Value("${app.notifications.mobile-prefix}") String mobilePrefix) {
         this.sender = sender;
         this.messages = messages;
         this.companies = companies;
+        this.addresses = addresses;
         this.countryCode = countryCode;
         this.mobilePrefix = mobilePrefix;
     }
@@ -45,6 +48,9 @@ public class BookingCodeNotifier {
     @Async
     @TransactionalEventListener
     public void onBookingCreated(BookingCreated booking) {
+        if (!sender.isEnabled()) {
+            return;
+        }
         InternationalPhone to;
         try {
             to = InternationalPhone.from(booking.phone(), countryCode, mobilePrefix);
@@ -54,15 +60,13 @@ public class BookingCodeNotifier {
             return;
         }
         try {
-            sender.send(new OutgoingMessage(booking.channel(), to, messages.bookingCode(booking, senderName(booking))));
+            Company company = companies.findById(booking.companyId()).orElseThrow();
+            sender.send(new OutgoingMessage(booking.channel(), to, messages.bookingCode(booking, company.getName(),
+                    addresses.webOf(company.getSlug()))));
         } catch (RuntimeException e) {
             // Neither the code nor the full phone go to the log; the provider's message could contain them.
             log.warn("No se pudo enviar el código de reserva por {} a {} ({}).",
                     booking.channel(), to.masked(), e.getClass().getSimpleName());
         }
-    }
-
-    private String senderName(BookingCreated booking) {
-        return companies.findById(booking.companyId()).map(Company::getName).orElse(FALLBACK_SENDER);
     }
 }

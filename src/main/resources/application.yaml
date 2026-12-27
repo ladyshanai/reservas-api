@@ -11,6 +11,11 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME}
     username: ${DB_USER}
     password: ${DB_PASSWORD}
+    hikari:
+      data-source-properties:
+        # Cuando la base rechaza una fila, el detalle del error la trae completa, con el nombre y el teléfono del
+        # cliente. Sin esto terminaría en los logs. La restricción que falló se sigue registrando.
+        logServerErrorDetail: false
 
   jpa:
     # La sesión de base de datos no queda abierta durante la vista HTTP.
@@ -66,9 +71,14 @@ server:
 app:
   # Dirección de la web que ven los clientes. En producción, el dominio real.
   public-url: ${APP_PUBLIC_URL:http://localhost:5173}
+  # Dominio bajo el cual cada empresa tiene su web: empresa.dominio.com.
+  base-domain: ${APP_BASE_DOMAIN:localhost}
   cors:
     # Origen permitido del frontend (React). En producción, el dominio real.
     origin: ${APP_CORS_ORIGIN:http://localhost:5173}
+  # Clave con la que se cifran los secretos guardados en la base (32 bytes en Base64). Nunca en el repositorio, y su
+  # copia de respaldo, separada de las de la base: si se pierde, cada empresa tiene que reconectar su cuenta.
+  encryption-key: ${APP_ENCRYPTION_KEY:}
   # Administrador que se crea al arrancar si la empresa todavía no tiene uno. Valores en .env.
   initial-admin:
     company-slug: ${ADMIN_COMPANY_SLUG:}
@@ -78,40 +88,50 @@ app:
   # Zona horaria del negocio: fechas y horarios de salidas se interpretan en esta zona.
   time-zone: America/Argentina/Buenos_Aires
   slots:
-    # Cuántos días hacia adelante se generan salidas.
-    days-ahead: 60
     # Generación diaria automática (02:00, hora de Argentina).
     generation-cron: "0 0 2 * * *"
-  bookings:
-    # Máximo de reservas por día (todas las solicitudes, canceladas incluidas) por teléfono y por IP.
-    daily-limit: 4
+  booking-access:
+    # Días después del viaje en que el cliente todavía puede entrar a su reserva sin cuenta.
+    days-after-trip: 30
+    # Minutos que dura el código que el cliente pide para usar su reserva en otro dispositivo.
+    own-code-minutes: 10
+    # Minutos que dura el código que la empresa le dicta por teléfono a un cliente.
+    company-code-minutes: 30
+    # Borrado diario de accesos y códigos que ya vencieron.
+    cleanup-cron: "0 30 3 * * *"
+  attempt-limits:
+    # Borrado de los intentos que ya vencieron, cada hora.
+    cleanup-cron: "0 15 * * * *"
   payments:
     # Obligatorio y sin valor por defecto: si falta, la app no arranca en lugar de confirmar reservas sin cobrar.
     # simulated: pago de prueba que siempre se aprueba. Solo para desarrollo (ver SimulatedProvidersCheck).
-    # mercadopago: cobra de verdad. Necesita MP_ACCESS_TOKEN y MP_WEBHOOK_SECRET.
+    # mercadopago: cobra de verdad. Cada empresa conecta su cuenta desde el panel. Necesita las MP_... y
+    # APP_ENCRYPTION_KEY.
     provider: ${PAYMENTS_PROVIDER}
-    # Minutos que una reserva sin pagar guarda sus lugares (o el día) antes de vencer.
-    pending-minutes: 30
-    # Horas para pagar una reserva cargada desde el panel (teléfono, WhatsApp o en persona). Nunca pasa de la salida.
-    manual-pending-hours: 24
     # Minutos extra que espera una reserva vencida si Mercado Pago todavía está revisando el pago.
     processing-minutes: 30
     mercadopago:
       api-url: https://api.mercadopago.com
-      # Credenciales de la aplicación en Mercado Pago. Solo en .env o en el servidor, nunca en el repositorio.
-      access-token: ${MP_ACCESS_TOKEN:}
+      # Página donde el dueño de cada cuenta acepta conectarla.
+      auth-url: https://auth.mercadopago.com/authorization
+      # Aplicación de la plataforma en Mercado Pago. Solo en .env o en el servidor, nunca en el repositorio.
+      client-id: ${MP_CLIENT_ID:}
+      client-secret: ${MP_CLIENT_SECRET:}
+      # true: pide permisos de prueba, que no mueven dinero.
+      test-accounts: ${MP_TEST_ACCOUNTS:false}
       webhook-secret: ${MP_WEBHOOK_SECRET:}
     # Revisión de reservas vencidas, cada minuto.
     expiry-cron: "0 * * * * *"
+    # Renovación de los permisos de las cuentas, todos los días desde 30 antes de que venzan.
+    account-renewal-cron: "0 45 4 * * *"
   notifications:
     # Obligatorio y sin valor por defecto.
+    # none: la plataforma funciona sin mensajes automáticos. La web no ofrece canales ni dice que mandó algo.
     # simulated: no envía nada, solo deja una línea en el log. Solo para desarrollo.
     provider: ${NOTIFICATIONS_PROVIDER}
     # Los teléfonos se cargan sin código de país: se les agrega este (Argentina) y el 9 de los celulares.
     default-country-code: "54"
     mobile-prefix: "9"
-    # Página donde el cliente consulta su reserva con el código y su teléfono (va en el mensaje).
-    booking-lookup-url: ${app.public-url}/mi-reserva
   storage:
-    # Carpeta de las fotos de paquetes. La app la crea si no existe. Nunca se sirve como archivos públicos.
+    # Carpeta de las fotos de paquetes y los logos de las empresas. La app la crea si no existe. Nunca se sirve como archivos públicos.
     photos-dir: ${PHOTOS_DIR:./data/photos}

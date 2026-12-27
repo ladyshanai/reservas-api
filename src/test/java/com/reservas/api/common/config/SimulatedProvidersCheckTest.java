@@ -38,6 +38,12 @@ class SimulatedProvidersCheckTest {
                 .doesNotThrowAnyException();
     }
 
+    @Test
+    void aPublishedWebStartsWithoutMessages() {
+        assertThatCode(() -> check("https://reservas.example.com", "mercadopago", "none"))
+                .doesNotThrowAnyException();
+    }
+
     private static void check(String publicUrl, String payments, String notifications) {
         new SimulatedProvidersCheck(URI.create(publicUrl), payments, notifications);
     }

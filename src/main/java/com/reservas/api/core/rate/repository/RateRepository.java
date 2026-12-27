@@ -1,10 +1,10 @@
 package com.reservas.api.core.rate.repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,22 +13,15 @@ import com.reservas.api.core.rate.domain.Rate;
 
 public interface RateRepository extends JpaRepository<Rate, Long> {
 
-    /** Rate in force on a date: the latest one of that variant that started on or before that day. */
-    Optional<Rate> findFirstByOfferingIdAndVariantAndValidFromLessThanEqualOrderByValidFromDesc(
-            Long offeringId, String variant, LocalDate date);
-
     List<Rate> findByOfferingIdOrderByValidFromDesc(Long offeringId);
 
-    /** Rates of a variant that start after the given date, nearest first. */
-    List<Rate> findByOfferingIdAndVariantAndValidFromAfterOrderByValidFromAsc(
-            Long offeringId, String variant, LocalDate date);
+    List<Rate> findByOfferingIdIn(Collection<Long> offeringIds);
 
-    boolean existsByOfferingIdAndVariantAndValidFrom(Long offeringId, String variant, LocalDate validFrom);
-
-    /** Which prices are in force on a date (current company), without repeating. */
+    /** routeId null: the price of every route without its own. */
     @Query("""
-            select distinct new com.reservas.api.core.rate.repository.PricedVariant(r.offering.id, r.variant)
-            from Rate r
-            where r.validFrom <= :date""")
-    Set<PricedVariant> findPricedVariantsOn(@Param("date") LocalDate date);
+            select count(r) > 0 from Rate r
+            where r.offering.id = :offeringId and r.variant = :variant and r.validFrom = :validFrom
+              and r.route.id is not distinct from :routeId""")
+    boolean existsStartingOn(@Param("offeringId") Long offeringId, @Param("variant") String variant,
+                             @Param("routeId") @Nullable Long routeId, @Param("validFrom") LocalDate validFrom);
 }

@@ -1,5 +1,6 @@
 package com.reservas.api.common.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -15,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
@@ -53,14 +55,16 @@ class SecurityTest {
     private final UserRepository users;
     private final TenantContext tenantContext;
     private final PasswordEncoder passwordEncoder;
+    private final JdbcTemplate jdbc;
 
     SecurityTest(MockMvc mvc, CompanyRepository companies, UserRepository users, TenantContext tenantContext,
-                 PasswordEncoder passwordEncoder) {
+                 PasswordEncoder passwordEncoder, JdbcTemplate jdbc) {
         this.mvc = mvc;
         this.companies = companies;
         this.users = users;
         this.tenantContext = tenantContext;
         this.passwordEncoder = passwordEncoder;
+        this.jdbc = jdbc;
     }
 
     @Test
@@ -89,6 +93,47 @@ class SecurityTest {
                 .andExpect(status().isNoContent());
         mvc.perform(get("/api/v1/users/me").session(session))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void deactivatingAUserClosesTheirSessionAtOnceAndForGood() throws Exception {
+        String phone = newAdmin(CS);
+        MockHttpSession session = sessionOf(login(CS, phone, PASSWORD));
+        MockHttpSession colleague = sessionOf(login(CS, newAdmin(CS), PASSWORD));
+
+        jdbc.update("UPDATE users SET active = FALSE WHERE phone = ?", phone);
+
+        me(session).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.title").value("No autenticado"));
+        assertThat(session.isInvalid()).isTrue();
+        me(colleague).andExpect(status().isOk());
+    }
+
+    @Test
+    void deactivatingACompanyClosesTheSessionsOfItsPanel() throws Exception {
+        String company = "closed-" + SEQUENCE.incrementAndGet();
+        companies.save(new Company(company, "Closed company"));
+        MockHttpSession session = sessionOf(login(company, newAdmin(company), PASSWORD));
+        MockHttpSession writing = sessionOf(login(company, newAdmin(company), PASSWORD));
+        MockHttpSession elsewhere = sessionOf(login(CS, newAdmin(CS), PASSWORD));
+
+        jdbc.update("UPDATE company SET active = FALSE WHERE slug = ?", company);
+
+        me(session).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/admin/blocked-periods").session(writing).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"startDate":"2030-05-01","endDate":"2030-05-02","reason":"Test"}"""))
+                .andExpect(status().isUnauthorized());
+        me(elsewhere).andExpect(status().isOk());
+    }
+
+    @Test
+    void aClosedSessionStillReachesThePublicPagesAndTheLogin() throws Exception {
+        String phone = newAdmin(CS);
+        MockHttpSession session = sessionOf(login(CS, phone, PASSWORD));
+        jdbc.update("UPDATE users SET active = FALSE WHERE phone = ?", phone);
+
+        mvc.perform(get("/api/v1/public/companies/" + CS).session(session)).andExpect(status().isOk());
+        login(CS, newAdmin(CS), PASSWORD).andExpect(status().isCreated());
     }
 
     @Test

@@ -1,72 +1,54 @@
 package com.reservas.api.core.booking.service;
 
-import java.util.Optional;
-import java.util.function.Predicate;
-
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import com.reservas.api.common.exception.NotFoundException;
 import com.reservas.api.common.exception.TooManyAttemptsException;
-import com.reservas.api.common.phone.PhoneFormat;
 import com.reservas.api.common.security.AttemptLimitConfig;
-import com.reservas.api.common.security.AttemptLimiter;
+import com.reservas.api.common.security.AttemptQuota;
 import com.reservas.api.common.tenant.CurrentTenant;
 import com.reservas.api.core.booking.domain.Booking;
 import com.reservas.api.core.booking.domain.BookingCode;
 import com.reservas.api.core.booking.repository.BookingRepository;
 
 /**
- * Finds a booking by its code and the customer's phone: both must match.
- * The phone may be written in any usual way (see {@link PhoneFormat}).
- * A wrong code and a wrong phone get the same answer, and failures are limited per IP,
- * so codes cannot be guessed. Run it inside the caller's transaction.
+ * Finds a booking by its code alone. The code identifies it and is not a secret: use this only for answers that say
+ * nothing about the customer. To show or change the booking, see BookingAccesses.
+ * Codes that do not exist are limited per network, so they cannot be tried one by one. Do not call it inside a
+ * transaction: a failure has to stay on record.
  */
 @Component
 public class BookingLookup {
 
-    static final String NOT_FOUND = "No encontramos una reserva con ese código y teléfono.";
-    static final String CODE_NOT_FOUND = "No encontramos una reserva con ese código.";
+    static final String NOT_FOUND = "No encontramos una reserva con ese código.";
 
     private final BookingRepository bookings;
-    private final AttemptLimiter failures;
+    private final AttemptQuota attempts;
     private final CurrentTenant tenant;
-    private final PhoneFormat phones;
 
     public BookingLookup(BookingRepository bookings,
-                         @Qualifier(AttemptLimitConfig.BOOKING_LOOKUP) AttemptLimiter failures,
-                         CurrentTenant tenant, PhoneFormat phones) {
+                         @Qualifier(AttemptLimitConfig.BOOKING_LOOKUP) AttemptQuota attempts,
+                         CurrentTenant tenant) {
         this.bookings = bookings;
-        this.failures = failures;
+        this.attempts = attempts;
         this.tenant = tenant;
-        this.phones = phones;
-    }
-
-    public Booking find(String code, String phone, String clientIp) {
-        return find(code, clientIp, found -> found.belongsTo(phone, phones), NOT_FOUND);
     }
 
     /**
-     * Finds a booking by its code alone. Only for answers that reveal nothing about the customer
-     * (e.g. the result of a payment when the customer comes back from the payment page).
+     * With its offering and slot loaded.
+     *
+     * @param network where the request comes from (see ClientIp)
      */
-    public Booking findByCodeOnly(String code, String clientIp) {
-        return find(code, clientIp, found -> true, CODE_NOT_FOUND);
-    }
-
-    private Booking find(String code, String clientIp, Predicate<Booking> proof, String notFoundMessage) {
-        String key = tenant.companyId().orElseThrow() + "|" + clientIp;
-        if (failures.isBlocked(key)) {
+    public Booking find(String code, String network) {
+        String key = tenant.companyId().orElseThrow() + "|" + network;
+        if (!attempts.take(key)) {
             throw new TooManyAttemptsException();
         }
-        Optional<Booking> booking = BookingCode.normalize(code)
-                .flatMap(bookings::findByCode)
-                .filter(proof);
-        if (booking.isEmpty()) {
-            // A success never resets the counter: a customer with a valid booking cannot use it to keep guessing.
-            failures.recordFailure(key);
-            throw new NotFoundException(notFoundMessage);
-        }
-        return booking.get();
+        Booking booking = BookingCode.normalize(code).flatMap(bookings::findByCode)
+                .orElseThrow(() -> new NotFoundException(NOT_FOUND));
+        // Only this attempt, never the failures before it: a valid code is no way to keep guessing others.
+        attempts.giveBack(key);
+        return booking;
     }
 }

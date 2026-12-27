@@ -4,8 +4,11 @@ import java.time.DayOfWeek;
 import java.time.LocalTime;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.persistence.TenantEntity;
+import com.reservas.api.core.route.domain.Route;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
@@ -17,7 +20,8 @@ import jakarta.persistence.Table;
 
 /**
  * Weekly rule of an offering, stored as data.
- * Empty departure time = enabled day with time to be agreed. Empty capacity = no seat limit.
+ * Empty departure time = enabled day with time to be agreed. Empty capacity = no seat limit,
+ * or a departure without seats (parcels on their own).
  */
 @Entity
 @Table(name = "offering_schedule")
@@ -34,8 +38,9 @@ public class OfferingSchedule extends TenantEntity {
     @Column(name = "departure_time")
     private LocalTime departureTime;
 
-    @Column(length = 80)
-    private String route;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "route_id")
+    private Route route;
 
     private Integer capacity;
 
@@ -46,28 +51,15 @@ public class OfferingSchedule extends TenantEntity {
         // required by JPA
     }
 
-    public OfferingSchedule(Offering offering, DayOfWeek dayOfWeek, LocalTime departureTime, String route,
+    public OfferingSchedule(Offering offering, DayOfWeek dayOfWeek, LocalTime departureTime, @Nullable Route route,
                             Integer capacity) {
         this.offering = Objects.requireNonNull(offering, "offering");
         this.dayOfWeek = Objects.requireNonNull(dayOfWeek, "dayOfWeek");
         apply(departureTime, route, capacity);
     }
 
-    /** True for rules with a fixed time, which produce slots (door to door). */
-    public boolean producesSlots() {
-        return departureTime != null;
-    }
-
-    /**
-     * Changes time, route and capacity. A rule keeps its kind:
-     * a rule with a fixed time keeps one, an on-request rule (time agreed per trip) stays without time.
-     */
-    public void update(LocalTime newTime, String newRoute, Integer newCapacity) {
-        if (producesSlots() != (newTime != null)) {
-            throw new BusinessRuleException(producesSlots()
-                    ? "Este horario tiene hora fija: indicá la hora."
-                    : "Este servicio se coordina por viaje: no lleva hora fija.");
-        }
+    /** Changes time, route and capacity. Which of them it needs depends on its service (see ScheduleRules). */
+    public void update(LocalTime newTime, @Nullable Route newRoute, Integer newCapacity) {
         apply(newTime, newRoute, newCapacity);
     }
 
@@ -79,22 +71,20 @@ public class OfferingSchedule extends TenantEntity {
         this.active = true;
     }
 
-    private void apply(LocalTime newTime, String newRoute, Integer newCapacity) {
+    private void apply(LocalTime newTime, @Nullable Route newRoute, Integer newCapacity) {
         if (newCapacity != null && newCapacity <= 0) {
             throw new BusinessRuleException("El cupo debe ser mayor a cero.");
         }
-        if (newTime != null && newCapacity == null) {
-            throw new BusinessRuleException("Un horario con hora fija necesita un cupo.");
-        }
         this.departureTime = newTime;
-        this.route = newRoute == null || newRoute.isBlank() ? null : newRoute.trim();
+        this.route = newRoute;
         this.capacity = newCapacity;
     }
 
     public Offering getOffering() { return offering; }
     public DayOfWeek getDayOfWeek() { return dayOfWeek; }
     public LocalTime getDepartureTime() { return departureTime; }
-    public String getRoute() { return route; }
+    public @Nullable Route getRoute() { return route; }
+    public @Nullable Long getRouteId() { return route == null ? null : route.getId(); }
     public Integer getCapacity() { return capacity; }
     public boolean isActive() { return active; }
 }

@@ -112,7 +112,7 @@ class PublicCompanyTest {
         jdbc.update("UPDATE offering_schedule SET active = false WHERE offering_id = ? AND day_of_week = 5",
                 doorToDoor.getId());
         Offering exclusive = data.exclusiveOffering(companyId);
-        jdbc.update("UPDATE offering SET active = false WHERE id = ?", exclusive.getId());
+        jdbc.update("UPDATE offering SET status = 'DISABLED' WHERE id = ?", exclusive.getId());
 
         mvc.perform(get(URL, slug))
                 .andExpect(jsonPath("$.offerings", hasSize(1)))
@@ -156,7 +156,8 @@ class PublicCompanyTest {
     }
 
     private void schedule(Offering offering, int day, String time, String route) {
-        jdbc.update("INSERT INTO offering_schedule (company_id, offering_id, day_of_week, departure_time, route,"
-                + " capacity) VALUES (?, ?, ?, ?::time, ?, 4)", companyId, offering.getId(), day, time, route);
+        jdbc.update("INSERT INTO offering_schedule (company_id, offering_id, day_of_week, departure_time, route_id,"
+                + " capacity) VALUES (?, ?, ?, ?::time, ?, 4)", companyId, offering.getId(), day, time,
+                data.route(companyId, route));
     }
 }

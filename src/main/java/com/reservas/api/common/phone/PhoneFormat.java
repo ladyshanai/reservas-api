@@ -21,17 +21,4 @@ public interface PhoneFormat {
     default String require(String phone) {
         return canonical(phone).orElseThrow(() -> new BusinessRuleException(invalidMessage()));
     }
-
-    /**
-     * True if both are the same number, whatever way each was written. A number that is not valid
-     * (e.g. one saved before this format existed) is compared by its digits.
-     */
-    default boolean same(String stored, String typed) {
-        String typedDigits = comparable(typed);
-        return !typedDigits.isEmpty() && comparable(stored).equals(typedDigits);
-    }
-
-    private String comparable(String phone) {
-        return canonical(phone).orElseGet(() -> phone == null ? "" : phone.replaceAll("\\D", ""));
-    }
 }
