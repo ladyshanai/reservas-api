@@ -38,9 +38,18 @@ public class ImageSanitizer {
 
     /** Same, and shrinks it to fit in a square of that side. A smaller one keeps its size. */
     public SanitizedImage sanitize(byte[] content, int maxSide) {
-        ImageFormat format = detect(content);
+        return sanitize(content, maxSide, detect(content));
+    }
+
+    /** Same, and always answers a JPG, much lighter for photos. What was transparent becomes white. */
+    public SanitizedImage sanitizeAsJpeg(byte[] content, int maxSide) {
+        detect(content);
+        return sanitize(content, maxSide, ImageFormat.JPEG);
+    }
+
+    private static SanitizedImage sanitize(byte[] content, int maxSide, ImageFormat output) {
         BufferedImage image = shrink(decode(content), maxSide);
-        return new SanitizedImage(encode(image, format), format.contentType, format.extension);
+        return new SanitizedImage(encode(image, output), output.contentType, output.extension);
     }
 
     private static ImageFormat detect(byte[] content) {

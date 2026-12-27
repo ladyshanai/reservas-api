@@ -28,12 +28,12 @@ import com.reservas.api.common.web.PublicApi;
 import com.reservas.api.common.web.dto.CalendarDayResponse;
 import com.reservas.api.core.bookingaccess.web.BrowserKeyCookie;
 import com.reservas.api.core.offering.web.RequiresOffering;
-import com.reservas.api.core.slot.web.dto.SlotResponse;
 import com.reservas.api.transfers.parcel.service.ParcelPhotoService;
 import com.reservas.api.transfers.parcel.service.ParcelService;
 import com.reservas.api.transfers.parcel.service.ParcelSlotService;
 import com.reservas.api.transfers.parcel.web.dto.CreateParcelRequest;
 import com.reservas.api.transfers.parcel.web.dto.ParcelPhotoResponse;
+import com.reservas.api.transfers.parcel.web.dto.ParcelSlotResponse;
 import com.reservas.api.transfers.shared.TransferOfferings;
 import com.reservas.api.transfers.shared.web.OnlineBookingRequests;
 import com.reservas.api.transfers.shared.web.dto.CustomerBookingResponse;
@@ -62,13 +62,17 @@ public class PublicParcelController {
         this.cookie = cookie;
     }
 
-    /** Departures that still take parcels (full of passengers or not). */
+    /** Departures that still take parcels (full of passengers or not); with includeClosed, also the ones that do not. */
     @GetMapping("/parcel-slots")
     @RequiresOffering(TransferOfferings.PARCEL)
-    public List<SlotResponse> parcelSlots(
+    public List<ParcelSlotResponse> parcelSlots(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return parcelSlots.openSlots(from, to).stream().map(SlotResponse::from).toList();
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "false") boolean includeClosed) {
+        return parcelSlots.departures(from, to).stream()
+                .filter(departure -> includeClosed || departure.takesParcels())
+                .map(ParcelSlotResponse::from)
+                .toList();
     }
 
     /** Month view of the parcel page: days whose departures still take parcels (AVAILABLE) or not (FULL). */

@@ -1,5 +1,7 @@
 package com.reservas.api.transfers.shared.web;
 
+import java.util.List;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -11,7 +13,9 @@ import com.reservas.api.common.web.PublicApi;
 import com.reservas.api.core.bookingaccess.web.BrowserKeyCookie;
 import com.reservas.api.transfers.shared.service.CustomerBookingResponses;
 import com.reservas.api.transfers.shared.service.CustomerBookingService;
+import com.reservas.api.transfers.shared.service.MyBookings;
 import com.reservas.api.transfers.shared.web.dto.CustomerBookingResponse;
+import com.reservas.api.transfers.shared.web.dto.MyBookingResponse;
 import com.reservas.api.transfers.shared.web.dto.UpdateCustomerBookingRequest;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,15 +26,23 @@ import jakarta.validation.Valid;
 @RequestMapping(PublicApi.BASE)
 public class PublicBookingController {
 
+    private final MyBookings myBookings;
     private final CustomerBookingService customerBookings;
     private final CustomerBookingResponses responses;
     private final BrowserKeyCookie cookie;
 
-    public PublicBookingController(CustomerBookingService customerBookings, CustomerBookingResponses responses,
-                                   BrowserKeyCookie cookie) {
+    public PublicBookingController(MyBookings myBookings, CustomerBookingService customerBookings,
+                                   CustomerBookingResponses responses, BrowserKeyCookie cookie) {
+        this.myBookings = myBookings;
         this.customerBookings = customerBookings;
         this.responses = responses;
         this.cookie = cookie;
+    }
+
+    /** "Mis reservas": the bookings this browser may manage. */
+    @GetMapping("/bookings")
+    public List<MyBookingResponse> bookings(HttpServletRequest http) {
+        return myBookings.of(cookie.read(http));
     }
 
     /** The whole booking, only for a browser that may manage it. */

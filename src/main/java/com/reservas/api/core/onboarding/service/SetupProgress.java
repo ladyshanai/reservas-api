@@ -5,6 +5,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.reservas.api.common.tenant.CurrentTenant;
 import com.reservas.api.core.company.domain.Company;
+import com.reservas.api.core.company.domain.CompanyImage;
 import com.reservas.api.core.company.domain.PaymentMethod;
 import com.reservas.api.core.company.repository.CompanyPaymentMethodRepository;
 import com.reservas.api.core.company.repository.CompanyRepository;
@@ -46,7 +47,7 @@ public class SetupProgress {
     public Steps current() {
         Company company = companies.findById(tenant.companyId().orElseThrow()).orElseThrow();
         return new Steps(
-                company.getLogoKey() != null || company.getPrimaryColor() != null,
+                company.imageKey(CompanyImage.LOGO) != null || company.getPrimaryColor() != null,
                 company.getWhatsapp() != null || company.getEmail() != null,
                 routes.existsByActiveTrue(),
                 offerings.existsByStatus(OfferingStatus.ENABLED),

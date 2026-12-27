@@ -1,8 +1,5 @@
 package com.reservas.api.core.company.web;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -15,7 +12,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.reservas.api.common.security.AuthenticatedUser;
+import com.reservas.api.core.company.domain.CompanyImage;
 import com.reservas.api.core.company.service.CompanyBrandService;
+import com.reservas.api.core.company.service.CompanyImages;
 import com.reservas.api.core.company.web.dto.CompanyProfileRequest;
 import com.reservas.api.core.company.web.dto.CompanyProfileResponse;
 
@@ -27,9 +26,11 @@ import jakarta.validation.Valid;
 public class AdminCompanyBrandController {
 
     private final CompanyBrandService brand;
+    private final CompanyImages images;
 
-    public AdminCompanyBrandController(CompanyBrandService brand) {
+    public AdminCompanyBrandController(CompanyBrandService brand, CompanyImages images) {
         this.brand = brand;
+        this.images = images;
     }
 
     @GetMapping("/profile")
@@ -47,19 +48,12 @@ public class AdminCompanyBrandController {
     @PutMapping(path = "/logo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public CompanyProfileResponse changeLogo(@RequestPart("logo") MultipartFile logo,
                                              @AuthenticationPrincipal AuthenticatedUser admin) {
-        return CompanyProfileResponse.from(brand.changeLogo(bytesOf(logo), admin.userId()));
+        return CompanyProfileResponse.from(
+                images.change(CompanyImage.LOGO, UploadedFile.bytesOf(logo), admin.userId()));
     }
 
     @DeleteMapping("/logo")
     public CompanyProfileResponse removeLogo(@AuthenticationPrincipal AuthenticatedUser admin) {
-        return CompanyProfileResponse.from(brand.removeLogo(admin.userId()));
-    }
-
-    private static byte[] bytesOf(MultipartFile file) {
-        try {
-            return file.getBytes();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        return CompanyProfileResponse.from(images.remove(CompanyImage.LOGO, admin.userId()));
     }
 }

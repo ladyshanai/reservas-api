@@ -32,8 +32,8 @@ import com.reservas.api.support.PublicClient;
 import com.reservas.api.support.TestData;
 
 /**
- * Public month calendars of the three booking pages: AVAILABLE (green), FULL (red);
- * days without service are not listed (grey). Only date and status ever leave the server.
+ * Public month calendars of the three booking pages: AVAILABLE, FULL or CLOSED by the company;
+ * days without service are not listed. Only date and status ever leave the server.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -95,7 +95,7 @@ class BookingCalendarTest {
     }
 
     @Test
-    void parcelDayIsFullWhenTheCompanyClosedItsDeparturesAndBlockedDaysAreLeftOut() throws Exception {
+    void parcelDayIsFullWhenTheCompanyClosedItsDeparturesAndBlockedDaysAreClosed() throws Exception {
         data.parcelOffering(companyId, doorToDoor);
         Slot open = data.slot(companyId, doorToDoor, today.plusDays(2), 0); // full of passengers: still takes parcels
         Slot closed = data.slot(companyId, doorToDoor, today.plusDays(3), 4);
@@ -108,12 +108,13 @@ class BookingCalendarTest {
 
         client.read("/parcel-calendar?from={from}&to={to}", today, today.plusDays(30))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].date", contains(open.getDate().toString(), closed.getDate().toString())))
-                .andExpect(jsonPath("$[*].status", contains("AVAILABLE", "FULL")));
+                .andExpect(jsonPath("$[*].date", contains(open.getDate().toString(), closed.getDate().toString(),
+                        blocked.toString())))
+                .andExpect(jsonPath("$[*].status", contains("AVAILABLE", "FULL", "CLOSED")));
     }
 
     @Test
-    void exclusiveDayIsFullOnceATripHoldsItAndDisabledOrBlockedDaysAreLeftOut() throws Exception {
+    void exclusiveDayIsFullOnceATripHoldsItBlockedDaysAreClosedAndDisabledOnesAreLeftOut() throws Exception {
         data.exclusiveOffering(companyId); // Tuesday, Thursday, Saturday and Sunday
         LocalDate tuesday = today.with(TemporalAdjusters.next(DayOfWeek.TUESDAY));
         LocalDate thursday = tuesday.plusDays(2);
@@ -123,8 +124,53 @@ class BookingCalendarTest {
 
         client.read("/exclusive-trips/calendar?from={from}&to={to}", tuesday.minusDays(1), saturday)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].date", contains(tuesday.toString(), thursday.toString())))
-                .andExpect(jsonPath("$[*].status", contains("FULL", "AVAILABLE")));
+                .andExpect(jsonPath("$[*].date", contains(tuesday.toString(), thursday.toString(),
+                        saturday.toString())))
+                .andExpect(jsonPath("$[*].status", contains("FULL", "AVAILABLE", "CLOSED")));
+    }
+
+    @Test
+    void blockedDaysAreClosedWithoutTellingWhyAndOnlyWithinTheBookingWindow() throws Exception {
+        LocalDate blocked = today.plusDays(5);
+        data.blockDay(companyId, today.minusDays(1));
+        data.blockDay(companyId, blocked);
+        data.blockDay(companyId, doorToDoor.lastBookableDay(today).plusDays(1));
+        data.blockDay(data.newCompany(), today.plusDays(6)); // another company's day off
+
+        doorToDoorCalendar(today.minusDays(2), today.plusDays(88))
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].date").value(blocked.toString()))
+                .andExpect(jsonPath("$[0].status").value("CLOSED"))
+                .andExpect(jsonPath("$[0].length()").value(2));
+    }
+
+    @Test
+    void aPeriodOfOneServiceClosesOnlyItAndTheParcelsThatTravelOnIt() throws Exception {
+        data.parcelOffering(companyId, doorToDoor);
+        data.exclusiveOffering(companyId);
+        LocalDate saturday = today.with(TemporalAdjusters.next(DayOfWeek.SATURDAY)).plusDays(7);
+        data.blockDay(companyId, doorToDoor.getId(), saturday);
+
+        doorToDoorCalendar(saturday, saturday).andExpect(jsonPath("$[0].status").value("CLOSED"));
+        client.read("/parcel-calendar?from={from}&to={to}", saturday, saturday)
+                .andExpect(jsonPath("$[0].status").value("CLOSED"));
+        client.read("/exclusive-trips/calendar?from={from}&to={to}", saturday, saturday)
+                .andExpect(jsonPath("$[0].status").value("AVAILABLE"));
+    }
+
+    @Test
+    void fullDeparturesOfTheDayAreListedOnlyWhenAsked() throws Exception {
+        LocalDate day = today.plusDays(3);
+        Slot full = data.slot(companyId, doorToDoor, day, LocalTime.of(3, 0), 0);
+        Slot free = data.slot(companyId, doorToDoor, day, LocalTime.of(15, 0), 2);
+        String departures = "/offerings/{id}/slots?from={day}&to={day}";
+
+        client.read(departures, doorToDoor.getId(), day, day)
+                .andExpect(jsonPath("$[*].id", contains(free.getId().intValue())));
+        client.read(departures + "&includeFull=true", doorToDoor.getId(), day, day)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(full.getId().intValue(), free.getId().intValue())))
+                .andExpect(jsonPath("$[*].freeSeats", contains(0, 2)));
     }
 
     @Test

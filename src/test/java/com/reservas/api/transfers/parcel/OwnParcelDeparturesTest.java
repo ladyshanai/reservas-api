@@ -131,6 +131,7 @@ class OwnParcelDeparturesTest {
                 .formatted(firstSlot(), PublicClient.customer(PublicClient.newPhone())))
                 .andExpect(status().isUnprocessableContent());
         client.read("/offerings/{id}/slots", parcel.getId()).andExpect(jsonPath("$", empty()));
+        client.read("/offerings/{id}/slots?includeFull=true", parcel.getId()).andExpect(jsonPath("$", empty()));
     }
 
     @Test

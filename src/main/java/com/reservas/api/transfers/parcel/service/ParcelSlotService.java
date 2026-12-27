@@ -14,6 +14,7 @@ import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.core.blockedperiod.domain.BlockedPeriod;
 import com.reservas.api.core.blockedperiod.repository.BlockedPeriodRepository;
+import com.reservas.api.core.blockedperiod.service.ClosedDays;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.service.OfferingAccess;
 import com.reservas.api.core.slot.domain.Slot;
@@ -32,15 +33,17 @@ public class ParcelSlotService {
     private final SlotQueryService slotQuery;
     private final BlockedPeriodRepository blockedPeriods;
     private final ParcelIntakeClosureRepository closures;
+    private final ClosedDays closedDays;
     private final Clock clock;
 
     public ParcelSlotService(OfferingAccess offerings, SlotQueryService slotQuery,
                              BlockedPeriodRepository blockedPeriods, ParcelIntakeClosureRepository closures,
-                             Clock clock) {
+                             ClosedDays closedDays, Clock clock) {
         this.offerings = offerings;
         this.slotQuery = slotQuery;
         this.blockedPeriods = blockedPeriods;
         this.closures = closures;
+        this.closedDays = closedDays;
         this.clock = clock;
     }
 
@@ -57,26 +60,38 @@ public class ParcelSlotService {
         return parcel;
     }
 
-    /** Upcoming departures that still take parcels, full of passengers or not. */
+    /**
+     * Upcoming departures that carry parcels, full of passengers or not, also those the company closed to new ones.
+     * Blocked days are left out.
+     */
     @Transactional(readOnly = true)
-    public List<Slot> openSlots(LocalDate from, LocalDate to) {
+    public List<ParcelDeparture> departures(LocalDate from, LocalDate to) {
         Offering parcel = parcelOffering();
         List<Slot> upcoming = slotQuery.upcomingSlots(departuresOf(parcel).getId(), from, to);
         Intake intake = intakeFor(parcel, upcoming);
-        return upcoming.stream().filter(intake::takesParcels).toList();
+        return upcoming.stream()
+                .filter(slot -> !intake.isBlocked(slot))
+                .map(slot -> new ParcelDeparture(slot, intake.takesParcels(slot)))
+                .toList();
+    }
+
+    /** takesParcels: false when the company closed it to new ones. */
+    public record ParcelDeparture(Slot slot, boolean takesParcels) {
     }
 
     /**
      * Days with departures that carry parcels: AVAILABLE if one still takes them, FULL if the company
-     * closed all of them. Blocked days are left out (there is no service, they are not "full").
+     * closed all of them. Blocked days are CLOSED, not "full".
      */
     @Transactional(readOnly = true)
     public List<CalendarDay> calendar(DateRange range) {
         Offering parcel = parcelOffering();
-        List<Slot> upcoming = slotQuery.upcomingSlots(departuresOf(parcel).getId(), range.from(), range.to());
+        Offering departures = departuresOf(parcel);
+        List<Slot> upcoming = slotQuery.upcomingSlots(departures.getId(), range.from(), range.to());
         Intake intake = intakeFor(parcel, upcoming);
         List<Slot> withService = upcoming.stream().filter(slot -> !intake.isBlocked(slot)).toList();
-        return CalendarDay.summarize(withService, Slot::getDate, intake::takesParcels);
+        return CalendarDay.withClosed(CalendarDay.summarize(withService, Slot::getDate, intake::takesParcels),
+                closedDays.in(range, List.of(parcel, departures)));
     }
 
     private Intake intakeFor(Offering parcel, List<Slot> slots) {

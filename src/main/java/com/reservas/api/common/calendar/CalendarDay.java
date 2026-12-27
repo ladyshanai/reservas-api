@@ -1,6 +1,7 @@
 package com.reservas.api.common.calendar;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -23,5 +24,13 @@ public record CalendarDay(LocalDate date, DayAvailability status) {
         return anyBookable.entrySet().stream()
                 .map(day -> new CalendarDay(day.getKey(), day.getValue() ? DayAvailability.AVAILABLE : DayAvailability.FULL))
                 .toList();
+    }
+
+    /** Adds the closed days, in date order. A day that still has service keeps its own status. */
+    public static List<CalendarDay> withClosed(List<CalendarDay> days, Collection<LocalDate> closed) {
+        Map<LocalDate, CalendarDay> byDate = new TreeMap<>();
+        closed.forEach(date -> byDate.put(date, new CalendarDay(date, DayAvailability.CLOSED)));
+        days.forEach(day -> byDate.put(day.date(), day));
+        return List.copyOf(byDate.values());
     }
 }

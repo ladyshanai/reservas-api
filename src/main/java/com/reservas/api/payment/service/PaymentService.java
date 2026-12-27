@@ -121,10 +121,10 @@ public class PaymentService {
             case APPROVED -> resultOfClosedCase(settled);
             case IN_PROCESS -> PaymentResult.of(settled);
             case OPEN -> throw new BusinessRuleException(
-                    "Todavía no recibimos el pago. Podés pagar desde Mi reserva.");
+                    "Todavía no recibimos el pago. Podés pagar desde Mis reservas.");
             case CLOSED, REFUNDED, DISPUTED -> throw new BusinessRuleException(found.overdue()
                     ? PaymentLedger.OVERDUE
-                    : "El pago no se completó. Podés intentar de nuevo desde Mi reserva.");
+                    : "El pago no se completó. Podés intentar de nuevo desde Mis reservas.");
         };
     }
 

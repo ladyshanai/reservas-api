@@ -47,6 +47,7 @@ public class OfferingCatalogReader {
         return new CatalogOffering(
                 offering.getCode(),
                 offering.getName(),
+                offering.getDescription(),
                 offering.getPricingMode(),
                 offering.getBaseOffering() == null ? null : offering.getBaseOffering().getName(),
                 rulesOf(offering),
@@ -81,10 +82,10 @@ public class OfferingCatalogReader {
 
     /**
      * travelsWith: name of the offering whose departures it uses (parcels), or null. rate: the lowest price, null if
-     * unset.
+     * unset. description: null while the company did not write one.
      */
-    public record CatalogOffering(String code, String name, PricingMode pricingMode, String travelsWith,
-                                  OfferingBookingRules rules, Rate rate, boolean priceVaries,
+    public record CatalogOffering(String code, String name, String description, PricingMode pricingMode,
+                                  String travelsWith, OfferingBookingRules rules, Rate rate, boolean priceVaries,
                                   List<CatalogSchedule> schedules) {
     }
 

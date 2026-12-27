@@ -133,5 +133,5 @@ app:
     default-country-code: "54"
     mobile-prefix: "9"
   storage:
-    # Carpeta de las fotos de paquetes y los logos de las empresas. La app la crea si no existe. Nunca se sirve como archivos públicos.
+    # Carpeta de las fotos de paquetes y las imágenes (logo y portada) de las empresas. La app la crea si no existe. Nunca se sirve como archivos públicos.
     photos-dir: ${PHOTOS_DIR:./data/photos}

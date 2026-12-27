@@ -152,6 +152,12 @@ public class Booking extends TenantEntity {
         return booking;
     }
 
+    /** Still going on: not finished, and its day has not passed unless it is already on its way. */
+    public boolean isUpcoming(LocalDate today) {
+        return status == BookingStatus.PICKED_UP
+                || !FINAL_STATUSES.contains(status) && !date.isBefore(today);
+    }
+
     /** Remembers the request that makes this booking, before saving it. */
     public Booking requestedAs(UUID requestId) {
         this.requestId = requestId;

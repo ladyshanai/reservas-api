@@ -36,6 +36,18 @@ public class Company {
     @Column(name = "logo_key", length = 60)
     private String logoKey;
 
+    /** File of the image of its home page. Null: it is shown without one. */
+    @Column(name = "cover_key", length = 60)
+    private String coverKey;
+
+    /** First thing its home page says. Null: a general text. */
+    @Column(length = 80)
+    private String tagline;
+
+    /** Its own conditions, below the ones the system knows. */
+    @Column(length = 1000)
+    private String terms;
+
     @Column(name = "primary_color", length = 7)
     private String primaryColor;
 
@@ -74,9 +86,26 @@ public class Company {
         this.secondaryColor = colors.secondary();
     }
 
-    /** @param logoKey null to go back to the initials */
-    public void changeLogo(String logoKey) {
-        this.logoKey = logoKey;
+    /** @param key null to take it out: the website manages without either of them */
+    public void changeImage(CompanyImage kind, String key) {
+        switch (kind) {
+            case LOGO -> this.logoKey = key;
+            case COVER -> this.coverKey = key;
+        }
+    }
+
+    /** Null if it has none. */
+    public String imageKey(CompanyImage kind) {
+        return switch (kind) {
+            case LOGO -> logoKey;
+            case COVER -> coverKey;
+        };
+    }
+
+    /** Texts of its home page; a blank one goes back to the general text. */
+    public void changeHome(String tagline, String terms) {
+        this.tagline = blankToNull(tagline);
+        this.terms = blankToNull(terms);
     }
 
     /** Public contact data; a blank value stops showing it. */
@@ -102,7 +131,8 @@ public class Company {
     public Long getId() { return id; }
     public String getSlug() { return slug; }
     public String getName() { return name; }
-    public String getLogoKey() { return logoKey; }
+    public String getTagline() { return tagline; }
+    public String getTerms() { return terms; }
     public String getPrimaryColor() { return primaryColor; }
     public String getSecondaryColor() { return secondaryColor; }
     public String getWhatsapp() { return whatsapp; }

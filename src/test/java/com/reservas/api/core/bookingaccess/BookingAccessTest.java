@@ -184,8 +184,7 @@ class BookingAccessTest {
 
         assertThat(owner.browserKey()).isEqualTo(key);
         owner.read("/bookings").andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].code", containsInAnyOrder(first, second)))
-                .andExpect(jsonPath("$[0]", aMapWithSize(4)));
+                .andExpect(jsonPath("$[*].code", containsInAnyOrder(first, second)));
         newBrowser().read("/bookings").andExpect(jsonPath("$", empty()));
     }
 

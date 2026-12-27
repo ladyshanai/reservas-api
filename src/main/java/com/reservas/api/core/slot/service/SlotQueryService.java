@@ -11,6 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.reservas.api.common.calendar.CalendarDay;
 import com.reservas.api.common.calendar.DateRange;
 import com.reservas.api.common.exception.BusinessRuleException;
+import com.reservas.api.core.blockedperiod.service.ClosedDays;
+import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.service.OfferingAccess;
 import com.reservas.api.core.slot.domain.Slot;
 import com.reservas.api.core.slot.domain.SlotStatus;
@@ -25,11 +27,13 @@ public class SlotQueryService {
 
     private final OfferingAccess offerings;
     private final SlotRepository slots;
+    private final ClosedDays closedDays;
     private final Clock clock;
 
-    public SlotQueryService(OfferingAccess offerings, SlotRepository slots, Clock clock) {
+    public SlotQueryService(OfferingAccess offerings, SlotRepository slots, ClosedDays closedDays, Clock clock) {
         this.offerings = offerings;
         this.slots = slots;
+        this.closedDays = closedDays;
         this.clock = clock;
     }
 
@@ -39,11 +43,22 @@ public class SlotQueryService {
         return upcomingSlots(offeringId, from, to).stream().filter(slot -> slot.freeSeats() > 0).toList();
     }
 
-    /** Days with departures in the range: AVAILABLE if one still has free seats, FULL if all are full. */
+    /** Departures that carry passengers, also the full ones, so the customer sees the whole day. */
+    @Transactional(readOnly = true)
+    public List<Slot> passengerSlots(Long offeringId, LocalDate from, LocalDate to) {
+        return upcomingSlots(offeringId, from, to).stream().filter(Slot::hasSeats).toList();
+    }
+
+    /**
+     * Days with departures in the range: AVAILABLE if one still has free seats, FULL if all are full.
+     * Without departures, CLOSED if the company blocked the day.
+     */
     @Transactional(readOnly = true)
     public List<CalendarDay> calendar(Long offeringId, DateRange range) {
-        return CalendarDay.summarize(upcomingSlots(offeringId, range.from(), range.to()),
+        Offering offering = offerings.enabled(offeringId);
+        List<CalendarDay> withService = CalendarDay.summarize(upcomingSlots(offeringId, range.from(), range.to()),
                 Slot::getDate, slot -> slot.freeSeats() > 0);
+        return CalendarDay.withClosed(withService, closedDays.in(range, List.of(offering)));
     }
 
     /** Departures that can be booked now, full or not. */

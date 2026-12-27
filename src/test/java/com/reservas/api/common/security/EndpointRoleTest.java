@@ -44,6 +44,7 @@ class EndpointRoleTest {
             // Settings.
             "PATCH " + ADMIN + "/offerings/{offeringId}",
             "PUT " + ADMIN + "/offerings/{offeringId}/booking-rules",
+            "PUT " + ADMIN + "/offerings/{offeringId}/description",
             "PUT " + ADMIN + "/offerings/{offeringId}/departures",
             "POST " + ADMIN + "/offerings/{offeringId}/rates",
             "GET " + ADMIN + "/offerings/{offeringId}/schedules",
@@ -54,6 +55,8 @@ class EndpointRoleTest {
             "GET " + ADMIN + "/company/contact", "PUT " + ADMIN + "/company/contact",
             "GET " + ADMIN + "/company/profile", "PUT " + ADMIN + "/company/profile",
             "PUT " + ADMIN + "/company/logo", "DELETE " + ADMIN + "/company/logo",
+            "GET " + ADMIN + "/company/home", "PUT " + ADMIN + "/company/home",
+            "PUT " + ADMIN + "/company/cover", "DELETE " + ADMIN + "/company/cover",
             "GET " + ADMIN + "/company/booking-rules", "PUT " + ADMIN + "/company/booking-rules",
             "GET " + ADMIN + "/company/payment-methods", "PUT " + ADMIN + "/company/payment-methods/{method}",
             "GET " + ADMIN + "/company/payment-account", "PUT " + ADMIN + "/company/payment-account",

@@ -15,10 +15,12 @@ import com.reservas.api.common.security.AuthenticatedUser;
 import com.reservas.api.core.offering.domain.Offering.OfferingBookingRules;
 import com.reservas.api.core.offering.service.OfferingBookingRulesService;
 import com.reservas.api.core.offering.service.OfferingDeparturesService;
+import com.reservas.api.core.offering.service.OfferingDescriptionService;
 import com.reservas.api.core.offering.service.OfferingStatusService;
 import com.reservas.api.core.offering.web.dto.ManagedOfferingResponse;
 import com.reservas.api.core.offering.web.dto.OfferingBookingRulesRequest;
 import com.reservas.api.core.offering.web.dto.OfferingDeparturesRequest;
+import com.reservas.api.core.offering.web.dto.OfferingDescriptionRequest;
 import com.reservas.api.core.offering.web.dto.UpdateOfferingStatusRequest;
 
 import jakarta.validation.Valid;
@@ -31,12 +33,15 @@ public class AdminOfferingController {
     private final OfferingStatusService offerings;
     private final OfferingBookingRulesService rules;
     private final OfferingDeparturesService departures;
+    private final OfferingDescriptionService descriptions;
 
     public AdminOfferingController(OfferingStatusService offerings, OfferingBookingRulesService rules,
-                                   OfferingDeparturesService departures) {
+                                   OfferingDeparturesService departures,
+                                   OfferingDescriptionService descriptions) {
         this.offerings = offerings;
         this.rules = rules;
         this.departures = departures;
+        this.descriptions = descriptions;
     }
 
     /** The services of the company, disabled ones included. The panel draws its sections from here. */
@@ -57,6 +62,14 @@ public class AdminOfferingController {
                                                     @Valid @RequestBody OfferingDeparturesRequest request,
                                                     @AuthenticationPrincipal AuthenticatedUser admin) {
         departures.change(offeringId, request.shared(), admin.userId());
+        return ManagedOfferingResponse.from(offerings.get(offeringId));
+    }
+
+    @PutMapping("/{offeringId}/description")
+    public ManagedOfferingResponse changeDescription(@PathVariable Long offeringId,
+                                                     @Valid @RequestBody OfferingDescriptionRequest request,
+                                                     @AuthenticationPrincipal AuthenticatedUser admin) {
+        descriptions.change(offeringId, request.description(), admin.userId());
         return ManagedOfferingResponse.from(offerings.get(offeringId));
     }
 

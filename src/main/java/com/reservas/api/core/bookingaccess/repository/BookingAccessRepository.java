@@ -24,7 +24,7 @@ public interface BookingAccessRepository extends JpaRepository<BookingAccess, Lo
     long deleteByBookingIdAndKeyHash(Long bookingId, String keyHash);
 
     /** Bookings the browser may manage whose trip is on the given day or later, the latest trips first. */
-    @Query("select b from Booking b join fetch b.offering where b.date >= :since"
+    @Query("select b from Booking b join fetch b.offering left join fetch b.slot where b.date >= :since"
             + " and b.id in (select a.bookingId from BookingAccess a where a.keyHash = :keyHash)"
             + " order by b.date desc, b.id desc")
     List<Booking> findBookingsOf(@Param("keyHash") String keyHash, @Param("since") LocalDate since);

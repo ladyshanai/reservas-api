@@ -20,6 +20,7 @@ import com.reservas.api.common.exception.BusinessRuleException;
 import com.reservas.api.common.exception.ConflictException;
 import com.reservas.api.core.blockedperiod.domain.BlockedPeriod;
 import com.reservas.api.core.blockedperiod.repository.BlockedPeriodRepository;
+import com.reservas.api.core.blockedperiod.service.ClosedDays;
 import com.reservas.api.core.offering.domain.Offering;
 import com.reservas.api.core.offering.domain.OfferingSchedule;
 import com.reservas.api.core.offering.repository.OfferingScheduleRepository;
@@ -36,13 +37,15 @@ public class ExclusiveTripCalendar {
     private final OfferingScheduleRepository schedules;
     private final BlockedPeriodRepository blockedPeriods;
     private final ExclusiveTripRepository trips;
+    private final ClosedDays closedDays;
     private final Clock clock;
 
     public ExclusiveTripCalendar(OfferingScheduleRepository schedules, BlockedPeriodRepository blockedPeriods,
-                                 ExclusiveTripRepository trips, Clock clock) {
+                                 ExclusiveTripRepository trips, ClosedDays closedDays, Clock clock) {
         this.schedules = schedules;
         this.blockedPeriods = blockedPeriods;
         this.trips = trips;
+        this.closedDays = closedDays;
         this.clock = clock;
     }
 
@@ -62,7 +65,7 @@ public class ExclusiveTripCalendar {
 
     /**
      * Days in the range that take exclusive trips: AVAILABLE if still free, FULL if a trip already holds it.
-     * Days outside the booking window, not enabled or blocked are left out.
+     * Blocked days are CLOSED; days outside the booking window or not enabled are left out.
      */
     public List<CalendarDay> calendar(Offering offering, DateRange range) {
         LocalDate first = range.from().isBefore(firstDay(offering)) ? firstDay(offering) : range.from();
@@ -71,9 +74,10 @@ public class ExclusiveTripCalendar {
             return List.of();
         }
         Set<LocalDate> taken = new HashSet<>(trips.findConfirmedDatesBetween(first, last));
-        return serviceDays(offering, first, last).keySet().stream()
+        List<CalendarDay> withService = serviceDays(offering, first, last).keySet().stream()
                 .map(date -> new CalendarDay(date, taken.contains(date) ? DayAvailability.FULL : DayAvailability.AVAILABLE))
                 .toList();
+        return CalendarDay.withClosed(withService, closedDays.in(new DateRange(first, last), List.of(offering)));
     }
 
     /** Enabled and not blocked days between first and last, in order, with their passenger limit. */

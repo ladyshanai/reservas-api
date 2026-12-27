@@ -105,6 +105,20 @@ class ParcelIntakeClosureTest {
     }
 
     @Test
+    void theWholeDayShowsWhichDeparturesAreClosed() throws Exception {
+        Slot open = data.slot(companyId, doorToDoor, LocalDate.now(clock).plusDays(8), 4);
+        Slot blocked = data.slot(companyId, doorToDoor, LocalDate.now(clock).plusDays(9), 4);
+        data.blockDay(companyId, blocked.getDate());
+        close(admin, slot.getId()).andExpect(status().isNoContent());
+
+        client.read("/parcel-slots?includeClosed=true")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(slot.getId().intValue(), open.getId().intValue())))
+                .andExpect(jsonPath("$[*].takesParcels", contains(false, true)));
+        openSlots().andExpect(jsonPath("$[*].id", contains(open.getId().intValue())));
+    }
+
+    @Test
     void departedAndBlockedDeparturesAreNotListed() throws Exception {
         data.slot(companyId, doorToDoor, LocalDate.now(clock).minusDays(1), 4);
         Slot blocked = data.slot(companyId, doorToDoor, LocalDate.now(clock).plusDays(9), 4);

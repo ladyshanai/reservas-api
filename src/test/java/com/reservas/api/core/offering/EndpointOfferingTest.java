@@ -33,7 +33,8 @@ class EndpointOfferingTest {
             "GET /api/v1/csrf-token",
             "POST /api/v1/sessions", "GET /api/v1/users/me", "PUT /api/v1/users/me/password",
             "GET " + PUBLIC, "GET " + PUBLIC + "/offerings", "GET " + PUBLIC + "/logo",
-            // "Mi reserva": customers always reach the bookings they already made.
+            "GET " + PUBLIC + "/cover",
+            // "Mis reservas": customers always reach the bookings they already made.
             "POST " + PUBLIC + "/booking-lookups",
             "GET " + PUBLIC + "/bookings",
             "GET " + PUBLIC + "/bookings/{code}", "PATCH " + PUBLIC + "/bookings/{code}",
@@ -56,6 +57,8 @@ class EndpointOfferingTest {
             "GET " + ADMIN + "/company/contact", "PUT " + ADMIN + "/company/contact",
             "GET " + ADMIN + "/company/profile", "PUT " + ADMIN + "/company/profile",
             "PUT " + ADMIN + "/company/logo", "DELETE " + ADMIN + "/company/logo",
+            "GET " + ADMIN + "/company/home", "PUT " + ADMIN + "/company/home",
+            "PUT " + ADMIN + "/company/cover", "DELETE " + ADMIN + "/company/cover",
             "GET " + ADMIN + "/company/booking-rules", "PUT " + ADMIN + "/company/booking-rules",
             "GET " + ADMIN + "/company/payment-methods", "PUT " + ADMIN + "/company/payment-methods/{method}",
             "GET " + ADMIN + "/routes", "POST " + ADMIN + "/routes", "PUT " + ADMIN + "/routes/{routeId}",
@@ -69,6 +72,7 @@ class EndpointOfferingTest {
             "GET " + PUBLIC + "/offerings/{offeringId}/slots", "GET " + PUBLIC + "/offerings/{offeringId}/calendar",
             "GET " + PUBLIC + "/offerings/{offeringId}/rates",
             "PUT " + ADMIN + "/offerings/{offeringId}/booking-rules",
+            "PUT " + ADMIN + "/offerings/{offeringId}/description",
             "PUT " + ADMIN + "/offerings/{offeringId}/departures",
             "GET " + ADMIN + "/offerings/{offeringId}/rates", "POST " + ADMIN + "/offerings/{offeringId}/rates",
             "GET " + ADMIN + "/offerings/{offeringId}/schedules",

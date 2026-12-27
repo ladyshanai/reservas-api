@@ -100,7 +100,7 @@ public class BookingAccesses {
             if (retrySecret == null || !accesses.existsByBookingIdAndRetryHashAndCreatedAtAfter(booking.getId(),
                     Sha256.of(retrySecret), clock.instant().minus(RETRY_WINDOW))) {
                 throw new ConflictException(
-                        "Ese pedido ya se hizo. Buscá la reserva en Mi reserva con el código que te mandamos.");
+                        "Ese pedido ya se hizo. Buscá la reserva en Mis reservas con el código que te mandamos.");
             }
             return new RepeatedRequest(booking.getCode(), grant(booking.getId(), browserKey, null));
         });

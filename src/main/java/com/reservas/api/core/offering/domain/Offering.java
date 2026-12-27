@@ -27,6 +27,10 @@ public class Offering extends TenantEntity {
     @Column(nullable = false, length = 100)
     private String name;
 
+    /** What the website says about it. Null: a general text. */
+    @Column(length = 200)
+    private String description;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
     private BusinessModule module;
@@ -65,6 +69,11 @@ public class Offering extends TenantEntity {
         this.name = Objects.requireNonNull(name, "name");
         this.module = Objects.requireNonNull(module, "module");
         this.pricingMode = Objects.requireNonNull(pricingMode, "pricingMode");
+    }
+
+    /** Blank goes back to the general text. */
+    public void describe(String description) {
+        this.description = description == null || description.isBlank() ? null : description.strip();
     }
 
     /** Takes bookings: the web shows it. */
@@ -153,6 +162,7 @@ public class Offering extends TenantEntity {
 
     public String getCode() { return code; }
     public String getName() { return name; }
+    public String getDescription() { return description; }
     public BusinessModule getModule() { return module; }
     public PricingMode getPricingMode() { return pricingMode; }
     public Offering getBaseOffering() { return baseOffering; }

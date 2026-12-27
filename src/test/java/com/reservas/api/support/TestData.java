@@ -112,6 +112,13 @@ public class TestData {
                 companyId, date, date);
     }
 
+    /** Blocks the day for one service only. */
+    public void blockDay(Long companyId, Long offeringId, LocalDate date) {
+        jdbc.update("""
+                INSERT INTO blocked_period (company_id, offering_id, start_date, end_date, reason)
+                VALUES (?, ?, ?, ?, 'Test')""", companyId, offeringId, date, date);
+    }
+
     public AuthenticatedUser admin(Long companyId) {
         return user(companyId, Role.ADMIN);
     }

@@ -1,10 +1,7 @@
 package com.reservas.api.core.bookingaccess.web;
 
-import java.util.List;
-
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -48,12 +45,6 @@ public class PublicBookingAccessController {
     @PostMapping("/booking-lookups")
     public BookingSummaryResponse lookUp(@Valid @RequestBody BookingLookupRequest request, HttpServletRequest http) {
         return BookingSummaryResponse.from(lookup.find(request.code(), ClientIp.networkOf(http)));
-    }
-
-    /** Bookings this browser may manage. */
-    @GetMapping("/bookings")
-    public List<BookingSummaryResponse> bookings(HttpServletRequest http) {
-        return accesses.bookingsOf(cookie.read(http)).stream().map(BookingSummaryResponse::from).toList();
     }
 
     /** "Usar en otro dispositivo": a code to type there. */

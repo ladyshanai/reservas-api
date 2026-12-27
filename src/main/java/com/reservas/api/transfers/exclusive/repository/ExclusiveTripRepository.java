@@ -19,6 +19,9 @@ public interface ExclusiveTripRepository extends JpaRepository<ExclusiveTrip, Lo
     @EntityGraph(attributePaths = {"booking", "booking.offering"})
     Optional<ExclusiveTrip> findByBookingId(Long bookingId);
 
+    @EntityGraph(attributePaths = "booking")
+    List<ExclusiveTrip> findByBookingIdIn(Collection<Long> bookingIds);
+
     @EntityGraph(attributePaths = {"booking", "booking.offering"})
     List<ExclusiveTrip> findByBookingStatusOrderByBookingDateAscIdAsc(BookingStatus status);
 
